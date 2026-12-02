@@ -225,10 +225,8 @@ Old algorithms that are no longer used frequently will not have the latest
 optimizations.
 
 Standalone Cryptonight algos are no longer supported, use another miner. The
-algos that embed CryptoNight cores as one stage of a chain, gr (Raptoreum) and
-mike (VKAX, FortuneBlock), are supported.
-
-Neoscrypt crashes on Windows, use legacy version.
+algos that embed CryptoNight cores as one stage of a chain, gr (Raptoreum),
+mike (VKAX, FortuneBlock) and flex (Kylacoin), are supported.
 
 AMD CPUs older than Piledriver, including Athlon x2 and Phenom II x4, are not
 supported by cpuminer-opt due to an incompatible implementation of SSE2 on

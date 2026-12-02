@@ -73,6 +73,27 @@ If not what makes it happen or not happen?
 Change Log
 ----------
 
+v2026.12 (tpfuemp fork, based on v26.1)
+
+Verus: VerusHash 2.3. Verus mainnet switches to solution version 9 at
+Fri 4 Dec 2026 19:00 UTC (block time 1796410800). The miner picks 2.2 or 2.3
+per job from the pool's solution version, nothing to configure. Older miners
+will only produce rejected shares after the switch, so upgrade before it.
+2.3 is 18-32% slower than 2.2 on the same CPU. aarch64 keeps its 2-nonce
+path, which gains 22% over 1 nonce under 2.3. VERUS_BENCH_V23=1 makes
+--benchmark hash 2.3. Not yet pool-confirmed, no pool can issue v9 work
+before the switch.
+
+Verus fix: about 0.3% of VerusHash 2.2 hashes were wrong (key store order
+when two key slots coincide), costing rejected and missed shares. Now
+bit-exact with the Verus daemon.
+
+New algo: bc3hash, Bitcoin III (BC3) after its fork at block 64360,
+alias bc3. Builds 256 MB of tables at startup (about 20 s on x86-64,
+90 s on an RK3588S); -a bc3hash:W sets the window, 10..20, default 16.
+
+Fixes: balloon and argon2d pointer types on non-SHA / NEON builds.
+
 v2026.09 (tpfuemp fork, based on v26.1)
 
 New algos (40):
