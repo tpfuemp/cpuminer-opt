@@ -1111,7 +1111,7 @@ Options:\n\
                           vanilla       blake256r8vnl (VCash)\n\
                           veltor        (VLT)\n\
                           verthash      Vertcoin\n\
-                          verus         VerusHash 2.2 (Verus Coin)\n\
+                          verus         VerusHash 2.2/2.3 (Verus Coin)\n\
                           whirlpool\n\
                           whirlpoolx\n\
                           whirlpoolx2   CapStash (CAP)\n\

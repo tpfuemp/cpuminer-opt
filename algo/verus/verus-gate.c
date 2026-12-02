@@ -63,6 +63,7 @@ typedef struct {
    uint8_t  half[64];                  /* VerusHashHalf output (state+15+pad)  */
    uint8_t  prefix[VERUS_PREIMAGE_MAX];/* cache tag: the job-constant bytes    */
    int      prefix_len;
+   uint32_t sol_version;               /* last hashed, for the switch log line */
    bool     warned_no_solution;
    bool     valid;
 } verus_ctx_t;
@@ -165,6 +166,21 @@ static void VerusHashHalf( void *result2, unsigned char *data, int len )
    memcpy( result2, curBuf, 64 );
 }
 
+/* the 4 nonce bytes the miner varies, inside the 15-byte solution nonce space */
+static inline void verus_put_nonce( uint8_t *nonceSpace, uint32_t n )
+{
+   nonceSpace[11] = (uint8_t)( n       ); nonceSpace[12] = (uint8_t)( n >>  8 );
+   nonceSpace[13] = (uint8_t)( n >> 16 ); nonceSpace[14] = (uint8_t)( n >> 24 );
+}
+
+/* solution version, LE at the start of the solution; >= 9 is VerusHash 2.3 */
+#define VERUS_SOLUTION_V2_3  9
+static inline uint32_t verus_solution_version( const uint8_t *sol )
+{
+   return (uint32_t)sol[0] | ( (uint32_t)sol[1] << 8 )
+        | ( (uint32_t)sol[2] << 16 ) | ( (uint32_t)sol[3] << 24 );
+}
+
 /* Per nonce, before the clhash: only the 15 nonce bytes. Upstream also re-derives
  * curBuf[47..63] here, which is dead work while curBuf is a fresh copy of
  * ctx->half -- VerusHashHalf's FillExtra already wrote those exact bytes. (It
@@ -200,13 +216,15 @@ static inline void Verus2hash( unsigned char *hash, unsigned char *curBuf,
                                unsigned char *nonce, u128 *data_key,
                                uint32_t *fixrand, uint32_t *fixrandex,
                                u128 *g_prand, u128 *g_prandex,
-                               const bool full )
+                               const bool full, const bool v23 )
 {
    verus_set_nonce( curBuf, nonce );
 
-   uint64_t intermediate = verusclhashv2_2( data_key, curBuf, 511,
-                                            fixrand, fixrandex,
-                                            g_prand, g_prandex );
+   uint64_t intermediate = v23
+      ? verusclhashv2_3( data_key, curBuf, 511, fixrand, fixrandex,
+                         g_prand, g_prandex )
+      : verusclhashv2_2( data_key, curBuf, 511, fixrand, fixrandex,
+                         g_prand, g_prandex );
 
    verus_keyed_haraka( hash, curBuf, intermediate, data_key, full );
    FixKey( fixrand, fixrandex, data_key, g_prand, g_prandex );
@@ -223,14 +241,20 @@ static inline void Verus2hash_2way( unsigned char *hash0, unsigned char *hash1,
                                     uint32_t *fixrand0, uint32_t *fixrandex0,
                                     u128 *g_prand0, u128 *g_prandex0,
                                     uint32_t *fixrand1, uint32_t *fixrandex1,
-                                    u128 *g_prand1, u128 *g_prandex1 )
+                                    u128 *g_prand1, u128 *g_prandex1,
+                                    const bool v23 )
 {
    uint64_t intermediate[2];
 
    verus_set_nonce( curBuf0, nonce0 );
    verus_set_nonce( curBuf1, nonce1 );
 
-   verusclhash_2way( key0, curBuf0, key1, curBuf1, 511,
+   if ( v23 )
+      verusclhash_2way_v2_3( key0, curBuf0, key1, curBuf1, 511,
+                     fixrand0, fixrandex0, g_prand0, g_prandex0,
+                     fixrand1, fixrandex1, g_prand1, g_prandex1, intermediate );
+   else
+      verusclhash_2way( key0, curBuf0, key1, curBuf1, 511,
                      fixrand0, fixrandex0, g_prand0, g_prandex0,
                      fixrand1, fixrandex1, g_prand1, g_prandex1, intermediate );
 
@@ -259,6 +283,9 @@ int verushash_full( void *output, const void *preimage, int pre_len )
    u128 *g_prandex = ctx->key + VERUS_KEY_SIZE128 + 32;
    const uint8_t *pre = (const uint8_t*)preimage;
    const int half_len = pre_len - VERUS_NONCE_SPACE;
+   /* version from the preimage itself, so the re-hash matches the scan */
+   const bool v23 = pre_len >= VERUS_BASE_SIZE + 4
+      && verus_solution_version( pre + VERUS_BASE_SIZE ) >= VERUS_SOLUTION_V2_3;
 
    VerusHashHalf( ctx->half, (unsigned char*)pre, half_len );
    GenNewCLKey( ctx->half, ctx->key );
@@ -268,7 +295,7 @@ int verushash_full( void *output, const void *preimage, int pre_len )
    /* the 15 tail bytes of the preimage are the nonce space */
    Verus2hash( (unsigned char*)output, curBuf,
                (unsigned char*)pre + half_len, ctx->key,
-               fixrand, fixrandex, g_prand, g_prandex, true );
+               fixrand, fixrandex, g_prand, g_prandex, true, v23 );
    return 1;
 }
 
@@ -409,6 +436,84 @@ static bool verus_emu_self_test( void )
 }
 #endif  /* VERUS_AES_EMULATED || VERUS_PMULL_EMULATED */
 
+/* One KAT vector on both keyed-Haraka paths plus the two invariants.
+ * want_half/want_fnv NULL/0: check the digest only. */
+static bool verus_kat_run( verus_ctx_t *ctx, const uint8_t *pre,
+                           const uint8_t *want, const uint8_t *want_half,
+                           uint64_t want_fnv, const bool v23, const char *name )
+{
+   uint32_t fixrand[32], fixrandex[32];
+   u128 *g_prand   = ctx->key + VERUS_KEY_SIZE128;
+   u128 *g_prandex = ctx->key + VERUS_KEY_SIZE128 + 32;
+
+   VerusHashHalf( ctx->half, (unsigned char*)pre,
+                  VERUS_KAT_PREIMAGE - VERUS_NONCE_SPACE );
+   if ( want_half && memcmp( ctx->half, want_half, 32 ) != 0 )
+   {
+      applog( LOG_ERR, "VerusHash %s self-test FAILED: VerusHashHalf mismatch",
+              name );
+      return false;
+   }
+
+   GenNewCLKey( ctx->half, ctx->key );
+   const uint64_t key_fnv =
+      verus_fnv1a( ctx->key, VERUS_KEY_SIZE, 1469598103934665603ULL );
+   if ( want_fnv && key_fnv != want_fnv )
+   {
+      applog( LOG_ERR, "VerusHash %s self-test FAILED: GenNewCLKey mismatch "
+                       "(%016llx want %016llx)", name,
+              (unsigned long long)key_fnv, (unsigned long long)want_fnv );
+      return false;
+   }
+
+   /* The block's own nonce is already in place, so the digest must come out as
+    * the expected hash. Both keyed-Haraka paths are exercised: the inner loop's
+    * truncated one, then the candidate path's full one. */
+   uint8_t *nonce = (uint8_t*)pre + VERUS_KAT_PREIMAGE - VERUS_NONCE_SPACE;
+   uint8_t _ALIGN(32) curBuf[64];
+   uint8_t hash[32] = {0};
+
+   memcpy( curBuf, ctx->half, 64 );
+   Verus2hash( hash, curBuf, nonce, ctx->key,
+               fixrand, fixrandex, g_prand, g_prandex, false, v23 );
+
+   if ( memcmp( hash + 28, want + 28, 4 ) != 0 )
+   {
+      uint32_t got, w;
+      memcpy( &got, hash + 28, 4 ); memcpy( &w, want + 28, 4 );
+      applog( LOG_ERR, "VerusHash %s self-test FAILED: vhash[7] %08x want %08x",
+              name, got, w );
+      return false;
+   }
+   /* invariant: the AES-NI keyed Haraka writes ONLY bytes 28..31 */
+   for ( int i = 0; i < 28; i++ )
+      if ( hash[i] != 0 )
+      {
+         applog( LOG_ERR, "VerusHash self-test FAILED: truncated Haraka wrote "
+                          "byte %d -- inner loop assumption broken", i );
+         return false;
+      }
+   /* invariant: FixKey must restore the key to pristine after every hash */
+   if ( verus_fnv1a( ctx->key, VERUS_KEY_SIZE, 1469598103934665603ULL )
+        != key_fnv )
+   {
+      applog( LOG_ERR, "VerusHash %s self-test FAILED: FixKey did not restore "
+                       "the key (journal order bug?)", name );
+      return false;
+   }
+
+   memcpy( curBuf, ctx->half, 64 );
+   Verus2hash( hash, curBuf, nonce, ctx->key,
+               fixrand, fixrandex, g_prand, g_prandex, true, v23 );
+
+   if ( memcmp( hash, want, 32 ) != 0 )
+   {
+      applog( LOG_ERR, "VerusHash %s self-test FAILED: digest mismatch", name );
+      return false;
+   }
+   return true;
+}
+
 bool verus_self_test( void )
 {
    verus_ctx_t *ctx = verus_get_ctx();
@@ -425,90 +530,33 @@ bool verus_self_test( void )
 #endif
 
    uint8_t _ALIGN(32) pre[VERUS_KAT_PREIMAGE];
-   uint32_t fixrand[32], fixrandex[32];
-   u128 *g_prand   = ctx->key + VERUS_KEY_SIZE128;
-   u128 *g_prandex = ctx->key + VERUS_KEY_SIZE128 + 32;
 
    memcpy( pre, verus_kat_block, VERUS_KAT_PREIMAGE );
    verus_clear_noncanonical( pre );     /* solution version 8, so PBaaS */
-   VerusHashHalf( ctx->half, pre, VERUS_KAT_PREIMAGE - VERUS_NONCE_SPACE );
-
-   if ( memcmp( ctx->half, verus_kat_half, 32 ) != 0 )
-   {
-      applog( LOG_ERR, "VerusHash self-test FAILED: VerusHashHalf mismatch" );
+   if ( !verus_kat_run( ctx, pre, verus_kat_hash, verus_kat_half,
+                        VERUS_KAT_KEY_FNV, false, "2.2" ) )
       return false;
-   }
 
-   GenNewCLKey( ctx->half, ctx->key );
-   const uint64_t key_fnv =
-      verus_fnv1a( ctx->key, VERUS_KEY_SIZE, 1469598103934665603ULL );
-   if ( key_fnv != VERUS_KAT_KEY_FNV )
-   {
-      applog( LOG_ERR, "VerusHash self-test FAILED: GenNewCLKey mismatch "
-                       "(%016llx want %016llx)", (unsigned long long)key_fnv,
-              (unsigned long long)VERUS_KAT_KEY_FNV );
+   /* 2.3: the same block as solution version 9 */
+   pre[ VERUS_BASE_SIZE ] = VERUS_KAT_V23_VERSION;
+   if ( !verus_kat_run( ctx, pre, verus_kat_v23_hash, NULL, 0, true, "2.3" ) )
       return false;
-   }
 
-   /* The block's own nonce is already in place, so the digest must come out as
-    * its published hash. Both keyed-Haraka paths are exercised: the inner loop's
-    * truncated one, then the candidate path's full one. */
-   uint8_t *nonce = pre + VERUS_KAT_PREIMAGE - VERUS_NONCE_SPACE;
-   uint8_t _ALIGN(32) curBuf[64];
-   uint8_t hash[32] = {0};
-
-   memcpy( curBuf, ctx->half, 64 );
-   Verus2hash( hash, curBuf, nonce, ctx->key,
-               fixrand, fixrandex, g_prand, g_prandex, false );
-
-   if ( memcmp( hash + 28, verus_kat_hash + 28, 4 ) != 0 )
-   {
-      uint32_t got, want;
-      memcpy( &got, hash + 28, 4 ); memcpy( &want, verus_kat_hash + 28, 4 );
-      applog( LOG_ERR, "VerusHash self-test FAILED: block %d vhash[7] %08x "
-                       "want %08x", VERUS_KAT_HEIGHT, got, want );
+   /* 2.2 store order on prand == prandex, see verus-kat.h */
+   memcpy( pre, verus_kat_block, VERUS_KAT_PREIMAGE );
+   verus_clear_noncanonical( pre );
+   pre[100] += 1;
+   verus_put_nonce( pre + VERUS_KAT_PREIMAGE - VERUS_NONCE_SPACE,
+                    VERUS_KAT_ORDER_NONCE );
+   if ( !verus_kat_run( ctx, pre, verus_kat_order_hash, NULL, 0, false,
+                        "2.2 store-order" ) )
       return false;
-   }
-   /* invariant: the AES-NI keyed Haraka writes ONLY bytes 28..31 */
-   for ( int i = 0; i < 28; i++ )
-      if ( hash[i] != 0 )
-      {
-         applog( LOG_ERR, "VerusHash self-test FAILED: truncated Haraka wrote "
-                          "byte %d -- inner loop assumption broken", i );
-         return false;
-      }
-   /* invariant: FixKey must restore the key to pristine after every hash */
-   if ( verus_fnv1a( ctx->key, VERUS_KEY_SIZE, 1469598103934665603ULL )
-        != VERUS_KAT_KEY_FNV )
-   {
-      applog( LOG_ERR, "VerusHash self-test FAILED: FixKey did not restore the "
-                       "key (journal order bug?)" );
-      return false;
-   }
-
-   memcpy( curBuf, ctx->half, 64 );
-   Verus2hash( hash, curBuf, nonce, ctx->key,
-               fixrand, fixrandex, g_prand, g_prandex, true );
-
-   if ( memcmp( hash, verus_kat_hash, 32 ) != 0 )
-   {
-      applog( LOG_ERR, "VerusHash self-test FAILED: block %d digest mismatch",
-              VERUS_KAT_HEIGHT );
-      return false;
-   }
 
    ctx->valid = false;
-   applog( LOG_NOTICE, "VerusHash 2.2 self-test PASSED (mainnet block %d hash "
-                       "reproduced on both keyed-Haraka paths)",
+   applog( LOG_NOTICE, "VerusHash 2.2 + 2.3 self-test PASSED (mainnet block %d "
+                       "and its v9 form reproduced on both keyed-Haraka paths)",
            VERUS_KAT_HEIGHT );
    return true;
-}
-
-/* the 4 nonce bytes the miner varies, inside the 15-byte solution nonce space */
-static inline void verus_put_nonce( uint8_t *nonceSpace, uint32_t n )
-{
-   nonceSpace[11] = (uint8_t)( n       ); nonceSpace[12] = (uint8_t)( n >>  8 );
-   nonceSpace[13] = (uint8_t)( n >> 16 ); nonceSpace[14] = (uint8_t)( n >> 24 );
 }
 
 /* bundled so both hashing loops share one copy of the submit logic */
@@ -642,7 +690,22 @@ int scanhash_verus( struct work *work, uint32_t max_nonce,
    sol_data[2] = (uint8_t)( sol_size >> 8 );
    memcpy( sol_data + 3, solution, sol_size );
 
-   const bool pbaas = ( solution[0] >= 7 && solution[5] > 0 );
+   /* VERUS_BENCH_V23: benchmark 2.3 by presenting the KAT solution as v9 */
+   if ( bench && getenv( "VERUS_BENCH_V23" ) )
+      sol_data[3] = VERUS_SOLUTION_V2_3;
+
+   const uint32_t sol_version = verus_solution_version( sol_data + 3 );
+   const bool v23 = sol_version >= VERUS_SOLUTION_V2_3;
+   /* every thread sees the same jobs, so thread 0 speaks for all */
+   if ( unlikely( sol_version != ctx->sol_version ) )
+   {
+      if ( thr_id == 0 )
+         applog( LOG_NOTICE, "VerusHash %s active, solution version %u",
+                 v23 ? "2.3" : "2.2", sol_version );
+      ctx->sol_version = sol_version;
+   }
+
+   const bool pbaas = ( sol_data[3] >= 7 && sol_data[8] > 0 );
    if ( pbaas )
    {
       verus_clear_noncanonical( full );
@@ -700,7 +763,7 @@ int scanhash_verus( struct work *work, uint32_t max_nonce,
          Verus2hash_2way( hash, hash2, curBuf, curBuf2, nonceSpace, nonceSpace2,
                           ctx->key, ctx->key2,
                           fixrand, fixrandex, g_prand, g_prandex,
-                          fixrand2, fixrandex2, g_prand2, g_prandex2 );
+                          fixrand2, fixrandex2, g_prand2, g_prandex2, v23 );
 
          /* both lanes always checked -- not `||`, which would skip lane 1 */
          const bool re0 = verus_check_candidate( &cand, hash,  nonceSpace,  n     );
@@ -723,7 +786,7 @@ int scanhash_verus( struct work *work, uint32_t max_nonce,
       verus_put_nonce( nonceSpace, n );
 
       Verus2hash( hash, curBuf, nonceSpace, ctx->key,
-                  fixrand, fixrandex, g_prand, g_prandex, false );
+                  fixrand, fixrandex, g_prand, g_prandex, false, v23 );
 
       verus_check_candidate( &cand, hash, nonceSpace, n );
       n++;

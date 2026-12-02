@@ -149,7 +149,7 @@ Supported Algorithms
                           vanilla       blake256r8vnl (VCash)
                           veltor        (VLT)
                           verthash      Vertcoin
-                          verus         VerusHash 2.2 (Verus Coin)
+                          verus         VerusHash 2.2/2.3 (Verus Coin)
                           whirlpool
                           whirlpoolx
                           whirlpoolx2   CapStash (CAP)

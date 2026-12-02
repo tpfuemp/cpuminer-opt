@@ -50,6 +50,9 @@ extern "C" {
 
 uint64_t verusclhashv2_2(void * random, const unsigned char buf[64], uint64_t keyMask, uint32_t *fixrand, uint32_t *fixrandex,
 	u128 *g_prand, u128 *g_prandex);
+/* VerusHash 2.3, solution version >= 9 */
+uint64_t verusclhashv2_3(void * random, const unsigned char buf[64], uint64_t keyMask, uint32_t *fixrand, uint32_t *fixrandex,
+	u128 *g_prand, u128 *g_prandex);
 
 /* in verus_clhash.c; declared for verus_clhash_2way.c */
 __m128i  lazyLengthHash(uint64_t keylength, uint64_t length);
@@ -57,6 +60,11 @@ uint64_t precompReduction64(__m128i A);
 
 /* two nonces interleaved; each lane needs its own mutable key and journal */
 void verusclhash_2way(void *random0, const unsigned char buf0[64],
+	void *random1, const unsigned char buf1[64], uint64_t keymask,
+	uint32_t *fixrand0, uint32_t *fixrandex0, u128 *g_prand0, u128 *g_prandex0,
+	uint32_t *fixrand1, uint32_t *fixrandex1, u128 *g_prand1, u128 *g_prandex1,
+	uint64_t out[2]);
+void verusclhash_2way_v2_3(void *random0, const unsigned char buf0[64],
 	void *random1, const unsigned char buf1[64], uint64_t keymask,
 	uint32_t *fixrand0, uint32_t *fixrandex0, u128 *g_prand0, u128 *g_prandex0,
 	uint32_t *fixrand1, uint32_t *fixrandex1, u128 *g_prand1, u128 *g_prandex1,
