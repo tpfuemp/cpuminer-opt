@@ -89,6 +89,7 @@ Supported Algorithms
                           hex           x16r-hex
                           hmq1725       
                           hoohashv110   PepePow
+                          hoosat        Hoosat Network (HTN)
                           jha           Jackpotcoin
                           k12           KangarooTwelve
                           keccak        Maxcoin

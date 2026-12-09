@@ -490,6 +490,10 @@ struct work
    uint64_t      rx_target;
    unsigned char rx_seed_hash[32];
    unsigned char rx_result[32];   /* the winning hash, submitted verbatim */
+   /* Hoosat (HTN): layout in algo/hoohash/hoosat-stratum.h; hoosat_pow is
+    * the winning digest, submitted verbatim. */
+   bool          hoosat_work;
+   unsigned char hoosat_pow[32];
 } __attribute__ ((aligned (WORK_ALIGNMENT)));
 
 struct stratum_job
@@ -557,6 +561,11 @@ struct stratum_job
    unsigned char rx_seed_hash[32];
    unsigned char rx_next_seed_hash[32];
    bool          rx_has_next_seed;
+
+   /* Hoosat (HTN) notify: pre-PoW hash and header timestamp (ms). */
+   bool          hoosat_job;
+   unsigned char hoosat_prepow[32];
+   int64_t       hoosat_ts;
 
 } __attribute__ ((aligned (64)));
 
@@ -705,6 +714,7 @@ enum algos {
         ALGO_HEX,
         ALGO_HMQ1725,
         ALGO_HOOHASHV110,    /* PePePoW                            */
+        ALGO_HOOSAT,         /* Hoosat Network (HTN), HoohashV110  */
         ALGO_JHA,
         ALGO_K12,            /* KangarooTwelve                     */
         ALGO_KECCAK,
@@ -843,6 +853,7 @@ static const char* const algo_names[] = {
         "hex",
         "hmq1725",
         "hoohashv110",
+        "hoosat",
         "jha",
         "k12",
         "keccak",
@@ -1051,6 +1062,7 @@ Options:\n\
                           hex           x16r-hex\n\
                           hmq1725       Espers\n\
                           hoohashv110   PepePow\n\
+                          hoosat        Hoosat Network (HTN)\n\
                           jha           jackppot (Jackpotcoin)\n\
                           keccak        Maxcoin\n\
                           k12           KangarooTwelve\n\

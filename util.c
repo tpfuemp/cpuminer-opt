@@ -50,6 +50,7 @@
 #include "algo/equihash/equihash.h"   /* EQH_DIFF_SCALE */
 #include "algo/verus/verus-gate.h"    /* verus_padded_solution_size */
 #include "algo/randomx/randomx-gate.h" /* Monero stratum dialect */
+#include "algo/hoohash/hoosat-stratum.h" /* htn-stratum-bridge dialect */
 
 struct header_info {
 	char		*lp_path;
@@ -1899,7 +1900,13 @@ start:
 	 *      and omits xn2_size — xnonce2_size is inferred as 32-xnonce1_size)
 	 *
 	 * Detection: if result[0] is null OR result[2] is not a valid integer ≥ 2,
-	 * treat as equihash format.                                               */
+	 * treat as equihash format.
+	 *
+	 * htn-stratum-bridge (hoosat) answers [true, "EthereumStratum/1.0.0"]: no
+	 * extranonce here; a bridge that uses one sends set_extranonce later.    */
+	if (opt_algo == ALGO_HOOSAT)
+		hoosat_subscribe_reset(sctx);
+	else
 	{
 		json_t *elem2   = json_array_get(res_val, 2);
 		bool   has_xn2  = elem2 && json_is_integer(elem2)
@@ -1975,7 +1982,9 @@ bool stratum_authorize(struct stratum_ctx *sctx, const char *user, const char *p
 
 	ret = true;
 
-	if ( !opt_extranonce )
+	/* hoosat: the bridge's notify carries the job id as its JSON id, so a reply
+	 * matched on id 3 below could swallow a notify; it has no such method. */
+	if ( !opt_extranonce || opt_algo == ALGO_HOOSAT )
 		goto out;
 
 	// subscribe to extranonce (optional)
@@ -2872,6 +2881,12 @@ bool stratum_handle_method(struct stratum_ctx *sctx, const char *s)
 	json_error_t err;
 	const char *method;
 	bool ret = false;
+	char *quoted = NULL;
+
+	/* htn-stratum-bridge sends the pre-PoW hash as four u64 JSON numbers,
+	 * which jansson rejects above 2^63: quote them first, exactly. */
+	if (opt_algo == ALGO_HOOSAT && (quoted = hoosat_quote_big_ints(s)))
+		s = quoted;
 
 	val = JSON_LOADS(s, &err);
 	if (!val) {
@@ -2886,6 +2901,22 @@ bool stratum_handle_method(struct stratum_ctx *sctx, const char *s)
 	params = json_object_get(val, "params");
 
 	id = json_object_get(val, "id");
+
+	/* hoosat: the notify has a non-null id (the job id) and gets no reply;
+	 * set_extranonce comes without the "mining." prefix. */
+	if (opt_algo == ALGO_HOOSAT) {
+		if (!strcasecmp(method, "mining.notify")) {
+			ret = hoosat_stratum_notify(sctx, params);
+			if (ret)
+				sctx->new_job = true;
+			goto out;
+		}
+		if (!strcasecmp(method, "set_extranonce")
+		    || !strcasecmp(method, "mining.set_extranonce")) {
+			ret = hoosat_set_extranonce(sctx, params);
+			goto out;
+		}
+	}
 
 	if (!strcasecmp(method, "mining.notify")) {
 		ret = stratum_notify(sctx, params);
@@ -2961,6 +2992,7 @@ bool stratum_handle_method(struct stratum_ctx *sctx, const char *s)
 out:
 	if (val)
 		json_decref(val);
+	free(quoted);
 
 	return ret;
 }

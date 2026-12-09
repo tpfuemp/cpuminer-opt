@@ -46,6 +46,7 @@ bool register_heavyhash_algo( algo_gate_t *gate );
 bool register_hex_algo( algo_gate_t *gate );
 bool register_hmq1725_algo( algo_gate_t *gate );
 bool register_hoohashv110_algo( algo_gate_t *gate );
+bool register_hoosat_algo( algo_gate_t *gate );
 bool register_jha_algo( algo_gate_t *gate );
 bool register_keccak_algo( algo_gate_t *gate );
 bool register_k12_algo( algo_gate_t *gate );

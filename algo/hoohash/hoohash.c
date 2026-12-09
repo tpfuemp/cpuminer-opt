@@ -737,3 +737,203 @@ bool register_hoohashv110_algo( algo_gate_t *gate )
    opt_target_factor   = 1.0;
    return true;
 }
+
+// ---------------------------------------------------------------------------
+// Hoosat Network (HTN), -a hoosat (HTND consensus/utils/pow/pow.go):
+//   matrix = generateHoohashMatrix(prePow), prePow sent by the pool
+//   pow    = MatrixMultiplication(matrix, BLAKE3(prePow|ts|32 zero|nonce), nonce)
+// pow is compared little-endian, so unlike PEPEPOW it is neither reversed
+// nor converted before the target check or the submit.
+#include "hoosat-stratum.h"
+
+// Defines HOOSAT_KAT_COUNT and hoosat_kat[]: real HTND mainnet vectors.
+#include "hoohash-kat-htn.h"
+
+// pd = work->data words 0..9 (prePow, ts); one digest per lane.
+static void hoosat_hash_lanes( double mat[64][64], const uint32_t *pd,
+                               const uint64_t nonce[HOO_LANES],
+                               uint8_t out[HOO_LANES][HOOHASH_HASH_SIZE] )
+{
+   uint8_t buf[80], fp[HOO_LANES][HOOHASH_HASH_SIZE];
+
+   memcpy( buf, pd, 32 );
+   for ( int i = 0; i < 4; i++ )
+   {
+      buf[32 + i] = (uint8_t)( pd[HOOSAT_TS_WORD]     >> ( 8 * i ) );
+      buf[36 + i] = (uint8_t)( pd[HOOSAT_TS_WORD + 1] >> ( 8 * i ) );
+   }
+   memset( buf + 40, 0, 32 );
+
+   for ( int l = 0; l < HOO_LANES; l++ )
+   {
+      blake3_hasher hasher;
+      for ( int i = 0; i < 8; i++ )
+         buf[72 + i] = (uint8_t)( nonce[l] >> ( 8 * i ) );
+      blake3_hasher_init( &hasher );
+      blake3_hasher_update( &hasher, buf, 80 );
+      blake3_hasher_finalize( &hasher, fp[l], HOOHASH_HASH_SIZE );
+   }
+
+#if HOO_LANES == 1
+   HoohashMatrixMultiplication( mat, fp[0], out[0], nonce[0] );
+#elif defined(HOO_SIMD)
+   HoohashMatrixMultiplicationV( mat, (const uint8_t (*)[HOOHASH_HASH_SIZE])fp, out, nonce );
+#else
+   HoohashMatrixMultiplicationN( mat, (const uint8_t (*)[HOOHASH_HASH_SIZE])fp, out, nonce );
+#endif
+}
+
+static void hoosat_kat_data( uint32_t pd[10], int v )
+{
+   memcpy( pd, hoosat_kat[v].prepow, 32 );
+   pd[HOOSAT_TS_WORD]     = (uint32_t)  hoosat_kat[v].ts;
+   pd[HOOSAT_TS_WORD + 1] = (uint32_t)( (uint64_t)hoosat_kat[v].ts >> 32 );
+}
+
+bool hoosat_self_test( void )
+{
+   static double mat[64][64];   // 32 KB, registration only
+   uint32_t pd[10];
+   uint64_t nonce[HOO_LANES];
+   uint8_t got[HOO_LANES][HOOHASH_HASH_SIZE];
+
+   for ( int v = 0; v < HOOSAT_KAT_COUNT; v++ )
+   {
+      hoosat_kat_data( pd, v );
+      generateHoohashMatrix( (const uint8_t*)pd, mat );
+      for ( int l = 0; l < HOO_LANES; l++ )
+         nonce[l] = hoosat_kat[v].nonce;
+      hoosat_hash_lanes( mat, pd, nonce, got );
+      for ( int l = 0; l < HOO_LANES; l++ )
+         if ( memcmp( got[l], hoosat_kat[v].pow, 32 ) )
+         {
+            char g[65], e[65];
+            for ( int i = 0; i < 32; i++ )
+            {
+               sprintf( g + 2*i, "%02x", got[l][i] );
+               sprintf( e + 2*i, "%02x", hoosat_kat[v].pow[i] );
+            }
+            applog( LOG_ERR, "Hoosat self-test FAILED at vector %d lane %d "
+                             "(FP/consensus mismatch)", v, l );
+            applog( LOG_ERR, "  got:      %s", g );
+            applog( LOG_ERR, "  expected: %s", e );
+            return false;
+         }
+   }
+
+   // Negative: one high nonce bit flipped must change the digest.
+   hoosat_kat_data( pd, 0 );
+   generateHoohashMatrix( (const uint8_t*)pd, mat );
+   for ( int l = 0; l < HOO_LANES; l++ )
+      nonce[l] = hoosat_kat[0].nonce ^ ( 1ULL << 40 );
+   hoosat_hash_lanes( mat, pd, nonce, got );
+   if ( !memcmp( got[0], hoosat_kat[0].pow, 32 ) )
+   {
+      applog( LOG_ERR, "Hoosat self-test FAILED: a flipped nonce bit kept the digest" );
+      return false;
+   }
+
+#if HOO_LANES > 1
+   // Batched vs scalar on distinct nonces >= 2^63.
+   for ( int g = 0; g < 4; g++ )
+   {
+      uint8_t want[HOOHASH_HASH_SIZE];
+      for ( int l = 0; l < HOO_LANES; l++ )
+         nonce[l] = hoosat_kat[1].nonce + 0x100000001ULL * ( g * HOO_LANES + l + 1 );
+      hoosat_hash_lanes( mat, pd, nonce, got );
+      for ( int l = 0; l < HOO_LANES; l++ )
+      {
+         uint8_t buf[80], fp[HOOHASH_HASH_SIZE];
+         blake3_hasher hasher;
+         memcpy( buf, hoosat_kat[0].prepow, 32 );
+         for ( int i = 0; i < 8; i++ )
+         {
+            buf[32 + i] = (uint8_t)( (uint64_t)hoosat_kat[0].ts >> ( 8 * i ) );
+            buf[72 + i] = (uint8_t)( nonce[l] >> ( 8 * i ) );
+         }
+         memset( buf + 40, 0, 32 );
+         blake3_hasher_init( &hasher );
+         blake3_hasher_update( &hasher, buf, 80 );
+         blake3_hasher_finalize( &hasher, fp, HOOHASH_HASH_SIZE );
+         HoohashMatrixMultiplication( mat, fp, want, nonce[l] );
+         if ( memcmp( want, got[l], 32 ) )
+         {
+            applog( LOG_ERR, "Hoosat %d-way differential FAILED: group %d lane %d",
+                    HOO_LANES, g, l );
+            return false;
+         }
+      }
+   }
+#endif
+
+   applog( LOG_NOTICE, "Hoosat self-test PASSED (%d/%d HTND vectors, "
+           "%d-way, %s)", HOOSAT_KAT_COUNT, HOOSAT_KAT_COUNT, HOO_LANES,
+           HOO_LIBM_NAME );
+   return true;
+}
+
+int scanhash_hoosat( struct work *work, uint32_t max_nonce,
+                     uint64_t *hashes_done, struct thr_info *mythr )
+{
+   uint32_t _ALIGN(64) hash[8];
+   uint8_t  _ALIGN(64) digest[HOO_LANES][HOOHASH_HASH_SIZE];
+   double   _ALIGN(64) mat[64][64];   // 32 KB, job-constant
+   uint64_t nonce[HOO_LANES];
+   uint32_t *pdata = work->data;
+   uint32_t *ptarget = work->target;
+   const uint32_t first_nonce = pdata[19];
+   const uint32_t last_nonce = max_nonce - HOO_LANES;
+   const uint32_t targ32 = ptarget[7];
+   const uint64_t hi = (uint64_t)pdata[HOOSAT_NONCE_HI] << 32;
+   const int thr_id = mythr->id;
+   uint32_t n = first_nonce;
+   volatile uint8_t *restart = &( work_restart[thr_id].restart );
+   const bool bench = opt_benchmark;
+
+   // --benchmark: an all-zero prePow gives a zero matrix and a cheap path
+   // (~2.7x too fast), so hash a real vector's job instead.
+   if ( unlikely( bench && !work->hoosat_work ) )
+      hoosat_kat_data( pdata, 0 );
+
+   generateHoohashMatrix( (const uint8_t*)pdata, mat );
+
+   do
+   {
+      for ( int l = 0; l < HOO_LANES; l++ )
+         nonce[l] = hi | (uint32_t)( n + l );
+      hoosat_hash_lanes( mat, pdata, nonce, digest );
+
+      for ( int l = 0; l < HOO_LANES; l++ )
+         // LE value: the most significant word is bytes 28..31.
+         if ( unlikely( le32dec( digest[l] + 28 ) <= targ32 ) )
+         {
+            memcpy( hash, digest[l], 32 );
+            if ( valid_hash( hash, ptarget ) && !bench )
+            {
+               pdata[19] = n + l;
+               memcpy( work->hoosat_pow, digest[l], 32 );
+               submit_solution( work, hash, mythr );
+            }
+         }
+      n += HOO_LANES;
+   } while ( n < last_nonce && !(*restart) );
+
+   pdata[19] = n;
+   *hashes_done = n - first_nonce;
+   return 0;
+}
+
+bool register_hoosat_algo( algo_gate_t *gate )
+{
+   if ( !hoosat_self_test() )
+   {
+      applog( LOG_ERR, "Hoosat self-test failed" );
+      return false;
+   }
+   gate->scanhash              = (void*)&scanhash_hoosat;
+   gate->build_stratum_request = (void*)&hoosat_build_stratum_request;
+   gate->optimizations         = SSE2_OPT | AVX2_OPT | NEON_OPT;
+   // Target set exactly by hoosat_diff_to_target (2^224/diff).
+   opt_target_factor           = 1.0;
+   return true;
+}

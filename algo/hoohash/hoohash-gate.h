@@ -29,4 +29,10 @@ bool register_hoohashv110_algo( algo_gate_t *gate );
 
 bool hoohashv110_self_test( void );
 
+// Hoosat Network (HTN): same core, pool-sent pre-PoW hash, 64-bit nonce.
+int scanhash_hoosat( struct work *work, uint32_t max_nonce,
+                     uint64_t *hashes_done, struct thr_info *mythr );
+bool register_hoosat_algo( algo_gate_t *gate );
+bool hoosat_self_test( void );
+
 #endif // HOOHASH_GATE_H__

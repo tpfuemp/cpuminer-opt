@@ -32,6 +32,7 @@
 #include <unistd.h>
 #include <sys/time.h>
 #include <time.h>
+#include <math.h>
 #include <signal.h>
 #include <memory.h>
 #include <curl/curl.h>
@@ -211,6 +212,7 @@ int workspace_thread_fit( size_t ws, int want, uint64_t *avail_out )
 #include "algo-gate-api.h"
 #include "algo/sha/sha256-hash.h"
 #include "algo/randomx/randomx-gate.h"   /* Monero stratum dialect */
+#include "algo/hoohash/hoosat-stratum.h" /* htn-stratum-bridge dialect */
 #include "api_model.h"   // api_history_add(), called when a scan returns
 #include "api_control.h" // api_ctl_thread_should_run(), the parking protocol
 #if defined(__GLIBC__)
@@ -2461,11 +2463,16 @@ static void stratum_gen_work( struct stratum_ctx *sctx, struct work *g_work )
    g_work->odokey = sctx->job.odokey;   // Odocrypt epoch key (0 if not sent)
 
    g_work->rx_work = sctx->job.rx_job;
-   if ( g_work->rx_work )
+   g_work->hoosat_work = sctx->job.hoosat_job && opt_algo == ALGO_HOOSAT;
+   if ( g_work->rx_work || g_work->hoosat_work )
    {
-      /* RandomX: the pool sends a finished hashing blob and an exact 64-bit
-       * target, so none of the coinbase/merkle/extranonce path applies. */
-      rx_stratum_gen_work( sctx, g_work );
+      /* RandomX and Hoosat: the pool sends the hashing input itself (blob or
+       * pre-PoW hash) and the target, so none of the coinbase/merkle/
+       * extranonce2 path applies. */
+      if ( g_work->rx_work )
+         rx_stratum_gen_work( sctx, g_work );
+      else
+         hoosat_stratum_gen_work( sctx, g_work );
       g_work_time = time(NULL);
       restart_threads();
       pthread_rwlock_unlock( &g_work_lock );
@@ -2478,14 +2485,23 @@ static void stratum_gen_work( struct stratum_ctx *sctx, struct work *g_work )
       pthread_mutex_unlock( &stats_lock );
 
       char rdb[24];
-      if ( stratum_diff != sctx->job.diff )
+      /* htn-stratum-bridge resends a slightly different difficulty with every
+       * job (~2/s): for hoosat, log only moves of 10% or more. */
+      static double hoosat_logged_diff;
+      const bool log_diff = stratum_diff != sctx->job.diff
+         && ( !g_work->hoosat_work || opt_debug
+              || fabs( sctx->job.diff - hoosat_logged_diff )
+                 >= 0.1 * hoosat_logged_diff );
+      if ( log_diff && g_work->hoosat_work )
+         hoosat_logged_diff = sctx->job.diff;
+      if ( log_diff )
          applog( LOG_BLUE, "New Stratum Diff %s, Block %d, Job %s",
                  format_diff( rdb, sizeof rdb, sctx->job.diff ),
                  sctx->block_height, g_work->job_id );
       else if ( last_block_height != sctx->block_height )
          applog( LOG_BLUE, "New Block %d, Job %s", sctx->block_height,
                  g_work->job_id );
-      else if ( opt_debug )
+      else if ( opt_debug && g_work->rx_work )
          applog( LOG_INFO, "RandomX work: Block %d, Job %s, target %016llx",
                  sctx->block_height, g_work->job_id ? g_work->job_id : "(null)",
                  (unsigned long long)g_work->rx_target );
@@ -3488,8 +3504,17 @@ static void *stratum_thread(void *userdata )
 //         stratum_disconnect( &stratum );
       }
 
-      report_summary_log( ( stratum_diff != stratum.job.diff )
-                       && ( stratum_diff != 0. ) );
+      /* hoosat's bridge moves the difficulty a little with every ~0.5 s job:
+       * force the report only on a 10% move since the last forced one. */
+      static double report_diff;
+      bool force_report = ( stratum_diff != stratum.job.diff )
+                       && ( stratum_diff != 0. );
+      if ( force_report && opt_algo == ALGO_HOOSAT )
+         force_report = fabs( stratum.job.diff - report_diff )
+                        >= 0.1 * report_diff;
+      if ( force_report )
+         report_diff = stratum.job.diff;
+      report_summary_log( force_report );
 
       if ( !stratum_need_reset )
       {

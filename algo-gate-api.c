@@ -338,6 +338,7 @@ case ALGO_ARGON2ID1024: rc = register_argon2id1024_algo  ( gate ); break;
     case ALGO_HEX:          rc = register_hex_algo           ( gate ); break;
     case ALGO_HMQ1725:      rc = register_hmq1725_algo       ( gate ); break;
     case ALGO_HOOHASHV110:  rc = register_hoohashv110_algo   ( gate ); break;
+    case ALGO_HOOSAT:       rc = register_hoosat_algo        ( gate ); break;
     case ALGO_JHA:          rc = register_jha_algo           ( gate ); break;
     case ALGO_K12:          rc = register_k12_algo           ( gate ); break;
     case ALGO_KECCAK:       rc = register_keccak_algo        ( gate ); break;
