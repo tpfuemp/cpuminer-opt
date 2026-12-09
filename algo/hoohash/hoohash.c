@@ -13,20 +13,18 @@
 // digest. cpuminer-opt uses one global CFLAGS (and -Ofast on ARM), so we pin
 // strict FP for THIS translation unit only.
 //
-// FMA CONTRACTION MUST STAY ON. Consensus matches the contracted arithmetic
-// (PePe-core is built with GCC's default -ffp-contract=fast): this file emits 3
-// vfmadd*sd, and removing them changes 72% of digests. Never add
-// -ffp-contract=off, never build for a non-FMA target. GCC < 14 ignores the
-// FP_CONTRACT pragma below, which is why contraction has always been on; GCC >= 14
-// honours it and would flip the digest. KAT vector 1 is the sentinel.
+// FMA CONTRACTION MUST BE OFF. PePe-core builds this file with -ffp-contract=off
+// -mno-fma, and real chain blocks only verify non-contracted: fusing a*b+c
+// changes about two thirds of real-block digests. GCC < 14 ignores the STDC pragma, hence
+// the GCC optimize pragma. KAT vectors 1..3 are contraction-sensitive real blocks.
 
 #if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize ("no-fast-math")
+#pragma GCC optimize ("no-fast-math", "fp-contract=off")
 #endif
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
-#pragma STDC FP_CONTRACT OFF   /* inert on GCC < 14 -- see the note above */
+#pragma STDC FP_CONTRACT OFF
 
 #include "hoohash-gate.h"
 
@@ -103,16 +101,43 @@ static uint64_t xoshiro_gen(xoshiro_state *x) {
     return res;
 }
 
+// sin/cos/exp are consensus inputs (arguments reach ~1e17). PePe-core links
+// OpenLibm 0.8.7; glibc gives the same digests, mingw-w64's libm does not. So
+// Windows uses the vendored OpenLibm (algo/hoohash/openlibm, symbols renamed to
+// hoo_olm_*); -DHOO_OPENLIBM selects it elsewhere, to verify it against glibc.
+#if defined(_WIN32) || defined(HOO_OPENLIBM)
+double hoo_olm_sin( double ), hoo_olm_cos( double ), hoo_olm_exp( double );
+void hoo_olm_sincos( double, double *, double * );
+#define HOO_SIN hoo_olm_sin
+#define HOO_COS hoo_olm_cos
+#define HOO_EXP hoo_olm_exp
+#define HOO_LIBM_NAME "OpenLibm 0.8.7"
+#define HOO_SIN_IS_OLM 1
+#else
+#define HOO_SIN sin
+#define HOO_COS cos
+#define HOO_EXP exp
+#define HOO_LIBM_NAME "system libm"
+#endif
+
 // Complex nonlinear transformations
 static double MediumComplexNonLinear(double x) {
-    return exp(sin(x) + cos(x));
+#if defined(HOO_SIN_IS_OLM)
+    // OpenLibm's sincos is bit-identical to its sin and cos (one shared
+    // argument reduction); GCC does this merge itself for the system libm.
+    double s, c;
+    hoo_olm_sincos(x, &s, &c);
+    return HOO_EXP(s + c);
+#else
+    return HOO_EXP(HOO_SIN(x) + HOO_COS(x));
+#endif
 }
 
 static double IntermediateComplexNonLinear(double x) {
     if (fabs(x - PI / 2) < EPS || fabs(x - 3 * PI / 2) < EPS) {
         return 0; // Avoid singularity
     }
-    return sin(x) * sin(x);
+    return HOO_SIN(x) * HOO_SIN(x);
 }
 
 static double HighComplexNonLinear(double x) {
@@ -267,14 +292,10 @@ static void HoohashMatrixMultiplication(double mat[64][64], const uint8_t *hashB
 #endif
 #endif
 
-// SIMD across nonces. GCC vector extensions rather than intrinsics on purpose:
-// identical expression shapes make the compiler reproduce the scalar path's FP
-// contraction, which consensus depends on (fusions seen in the scalar asm):
-//     product[i] += mat*divider*vector[j]       -> fma(mat*divider, vector, product)
-//     input = mat*hashXor*vector[j] + nonceMod  -> fma(mat*hashXor, vector, nonceMod)
-//     product[i] += SCT(input)*vector[j]*mult   -> fma(t, 1234.0, product)
-// TransformFactor does NOT fuse. Intrinsics would have to reproduce all of that
-// by hand; the registration differential proves it held.
+// SIMD across nonces. GCC vector extensions keep the scalar path's expression
+// shapes and evaluation order, so each lane computes the scalar result (no
+// contraction anywhere, see the top of the file); the registration
+// differential proves it.
 #if defined(HOO_SIMD) && HOO_LANES > 1
 
 typedef double  hoo_vdf __attribute__((vector_size(HOO_LANES * 8)));
@@ -541,38 +562,16 @@ int hoohashv110_hash( void *output, const void *input, int thr_id )
 }
 
 // ---------------------------------------------------------------------------
-// Known-answer self-test + a CRITICAL caveat on this algorithm's determinism.
+// Known-answer self-test.
 //
-// The matrix multiply feeds sin/cos/exp arguments that routinely reach ~1e16
-// (|arg| up to ~3e16 measured). libm argument-reduction at that magnitude is
-// NOT portable: different glibc *versions* return different last-ULP results,
-// and one divergent transcendental flips the whole digest. So this PoW is
-// inherently libm-version-sensitive — "bit-identical across platforms" only
-// holds when both sides link compatible libm. Consensus == whatever libm
-// PePe-core (the validating daemon) links; matching it is the real requirement,
-// and only LIVE POOL shares prove it.
+// sin/cos/exp arguments reach ~1e16, where libm argument reduction is not
+// portable: the digest depends on the libm. PePe-core links OpenLibm 0.8.7 on
+// every platform; glibc agrees on every real block checked so far, mingw-w64's
+// libm does not, hence HOO_SIN/HOO_COS/HOO_EXP above.
 //
-// EMPIRICAL FINDINGS:
-//  - The anchor header below hashes to a64993e8... bit-identically on x86-64
-//    glibc 2.35 AND aarch64 glibc (NanoPi R6S). Stable -> used as the KAT.
-//  - Synthetic uniform-random headers (splitmix64) DIVERGED between glibc 2.35
-//    and newer glibc (they hit the ~1e16 sin regime), so they are NOT shipped
-//    as a hard gate — they live in scratchpad/gen_vectors.c (set NSPLIT>0) for
-//    DIAGNOSTIC cross-platform divergence testing only.
-//  - A KAT generated with MinGW's libm was simply wrong; never use non-glibc.
-//
-// The shipped KAT is therefore a regression guard (the miner refuses to start on
-// mismatch), NOT a proof of consensus. Two vectors, with distinct jobs:
-//   [0] anchor       - the original stable BTC-style header.
-//   [1] FMA sentinel - fails closed if the compiler stops contracting to FMA,
-//                      which [0] cannot detect. See hoohash-kat.h.
-// TODO: augment with a REAL PePePoW block's (header -> known hash) once available.
-// If the pool rejects a *fraction* of shares (not all -> that'd be byte order),
-// suspect FMA-contraction mismatch (check vector [1]) or this libm divergence;
-// the fix for the latter is bundling a fixed transcendental impl matching PePe-core.
-// ---------------------------------------------------------------------------
-// KAT machine-generated on x86-64 glibc by scratchpad/gen_vectors.c (which links
-// this same hoohashv110_hash). Regenerate with that tool; never hand-edit.
+// Vectors (hoohash-kat.h): [0] a synthetic anchor header, [1..3] real PePePoW
+// mainnet blocks whose digest is the block hash. [1..3] are contraction-sensitive,
+// so they also fail closed if FMA contraction creeps back in.
 // Defines HOOHASH_KAT_COUNT, hoohashv110_kat_input[][80], _kat_expected[][32].
 #include "hoohash-kat.h"
 
@@ -632,11 +631,11 @@ bool hoohashv110_self_test( void )
    }
 
    applog( LOG_NOTICE,
-           "HoohashV110 self-test PASSED (%d/%d glibc KAT vectors + %d-way differential)",
-           HOOHASH_KAT_COUNT, HOOHASH_KAT_COUNT, HOO_LANES );
+           "HoohashV110 self-test PASSED (%d/%d KAT vectors + %d-way differential, %s)",
+           HOOHASH_KAT_COUNT, HOOHASH_KAT_COUNT, HOO_LANES, HOO_LIBM_NAME );
 #else
-   applog( LOG_NOTICE, "HoohashV110 self-test PASSED (%d/%d glibc KAT vectors)",
-           HOOHASH_KAT_COUNT, HOOHASH_KAT_COUNT );
+   applog( LOG_NOTICE, "HoohashV110 self-test PASSED (%d/%d KAT vectors, %s)",
+           HOOHASH_KAT_COUNT, HOOHASH_KAT_COUNT, HOO_LIBM_NAME );
 #endif
    return true;
 }

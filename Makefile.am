@@ -26,7 +26,8 @@ endif
 endif
 
 # config-template.json is the config example; there is no example-cfg.json.
-EXTRA_DIST = config-template.json nomacro.pl algo/randomx/prefix-syms.sh
+EXTRA_DIST = config-template.json nomacro.pl algo/randomx/prefix-syms.sh \
+  algo/hoohash/hoo-olm-prelude.h algo/hoohash/openlibm
 
 SUBDIRS = compat
 
@@ -54,7 +55,8 @@ dist_man_MANS = cpuminer.1
 # and the same -Wno-, and therefore belongs in this library rather than in
 # cpuminer_SOURCES.
 noinst_LIBRARIES = libcurvehash_secp256k1.a \
-  libbc3hash.a
+  libbc3hash.a \
+  libhoohash_olm.a
 libcurvehash_secp256k1_a_SOURCES = algo/curvehash/secp256k1_unity.c \
   algo/curvehash/curvehash-kernel.c
 libcurvehash_secp256k1_a_CPPFLAGS = $(ALL_INCLUDES) \
@@ -75,6 +77,26 @@ libbc3hash_a_CPPFLAGS = $(ALL_INCLUDES) \
   -I$(top_srcdir)/algo/curvehash/secp256k1/include
 libbc3hash_a_CXXFLAGS = $(disable_flags) -std=c++17
 libbc3hash_a_CFLAGS = $(disable_flags) -Wno-unused-function
+
+# hoohashv110's sin/cos/exp on Windows (and with -DHOO_OPENLIBM): the OpenLibm
+# 0.8.7 subset PePe-core links, vendored unmodified under algo/hoohash/openlibm
+# (VENDOR.md there). hoo-olm-prelude.h is force-included to rename every symbol
+# to hoo_olm_* (no clash with the system libm in a static link), suppress the
+# aliases and pin non-contracted FP. It needs only its own headers.
+libhoohash_olm_a_SOURCES = algo/hoohash/openlibm/src/s_sin.c \
+  algo/hoohash/openlibm/src/s_cos.c \
+  algo/hoohash/openlibm/src/s_sincos.c \
+  algo/hoohash/openlibm/src/k_sin.c \
+  algo/hoohash/openlibm/src/k_cos.c \
+  algo/hoohash/openlibm/src/e_rem_pio2.c \
+  algo/hoohash/openlibm/src/k_rem_pio2.c \
+  algo/hoohash/openlibm/src/e_exp.c \
+  algo/hoohash/openlibm/src/s_scalbn.c \
+  algo/hoohash/openlibm/src/s_floor.c
+libhoohash_olm_a_CPPFLAGS = -include $(top_srcdir)/algo/hoohash/hoo-olm-prelude.h \
+  -I$(top_srcdir)/algo/hoohash/openlibm/include \
+  -I$(top_srcdir)/algo/hoohash/openlibm/src
+libhoohash_olm_a_CFLAGS = -fno-builtin -fno-strict-aliasing -ffp-contract=off
 
 # RandomX: the tevador BSD-3 core, vendored under algo/randomx/randomx.
 # Provenance, dropped files, re-sync procedure and build notes: VENDOR.md there.
@@ -669,7 +691,7 @@ else
 cpuminer_SOURCES += algo/randomx/randomx-stub.c
 endif
 
-cpuminer_LDADD	= libbc3hash.a libcurvehash_secp256k1.a $(RANDOMX_LIBS) $(EXTRA_LIBS) @LIBCURL@ -ljansson @PTHREAD_LIBS@ @WS2_LIBS@ -lgmp build-stamp.$(OBJEXT)
+cpuminer_LDADD	= libbc3hash.a libcurvehash_secp256k1.a libhoohash_olm.a $(RANDOMX_LIBS) $(EXTRA_LIBS) @LIBCURL@ -ljansson @PTHREAD_LIBS@ @WS2_LIBS@ -lgmp build-stamp.$(OBJEXT)
 
 # Carries the date for the "SW built on" banner. Depends on the objects, so it
 # is regenerated exactly when a relink is due: `make` with nothing to do stays a

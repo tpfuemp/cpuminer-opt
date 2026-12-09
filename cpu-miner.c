@@ -3784,10 +3784,14 @@ static bool cpu_capability( bool display_only )
      else if ( has_vaes() && !sw_has_vaes )
         applog( LOG_WARNING, "CPU supports VAES but this build does not use it; "
                              "a VAES binary is faster for AES-based algos" );
+     /* Only the avx512-sha-vaes tier has GFNI. Alder Lake and later hybrids
+      * have GFNI without AVX-512, so they need a native build instead. */
      else if ( has_gfni() && !sw_has_gfni )
         applog( LOG_WARNING, "CPU supports GFNI but this build does not use it; "
-                             "groestl is ~1.5x faster with it, use the "
-                             "avx512-sha-vaes binary" );
+                             "groestl is ~1.5x faster with it, %s",
+                             has_avx512() ? "use the avx512-sha-vaes binary"
+                                : "no release binary has GFNI without AVX-512, "
+                                  "build from source with -march=native" );
 
      return true;
 }
