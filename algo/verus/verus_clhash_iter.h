@@ -31,6 +31,9 @@
 		fixrand[i] = prand_idx;
 		fixrandex[i] = prandex_idx;
 
+		/* the values each case stores to prand / prandex, for the 2.3 step */
+		__m128i wvr, wvx;
+
 		switch (selector & 0x1c)
 		{
 		case 0:
@@ -45,7 +48,7 @@
 			const __m128i tempa2 = _mm_xor_si128(tempa1, temp1);
 
 			const __m128i temp12 = kprand;
-			_mm_store_si128(prand, tempa2);
+			_mm_store_si128(prand, wvr = tempa2);
 
 			const __m128i temp22 = pb0;
 			const __m128i add12 = _mm_xor_si128(temp12, temp22);
@@ -54,7 +57,7 @@
 
 			const __m128i tempb1 = _mm_mulhrs_epi16(acc, temp12);
 			const __m128i tempb2 = _mm_xor_si128(tempb1, temp12);
-			_mm_store_si128(prandex, tempb2);
+			_mm_store_si128(prandex, wvx = tempb2);
 			break;
 		}
 		case 4:
@@ -71,14 +74,14 @@
 			const __m128i tempa2 = _mm_xor_si128(tempa1, temp1);
 
 			const __m128i temp12 = kprandex;
-			_mm_store_si128(prandex, tempa2);
+			_mm_store_si128(prandex, wvx = tempa2);
 
 			const __m128i temp22 = pbx;
 			const __m128i add12 = _mm_xor_si128(temp12, temp22);
 			acc = _mm_xor_si128(add12, acc);
 
 			const __m128i tempb1 = _mm_mulhrs_epi16(acc, temp12);
-			_mm_store_si128(prand,_mm_xor_si128(tempb1, temp12));
+			_mm_store_si128(prand, wvr = _mm_xor_si128(tempb1, temp12));
 			//_mm_store_si128(prand, tempb2);
 			break;
 		}
@@ -93,7 +96,7 @@
 			const __m128i tempa2 = _mm_xor_si128(tempa1, temp1);
 
 			const __m128i temp12 = kprand;
-			_mm_store_si128(prand, tempa2);
+			_mm_store_si128(prand, wvr = tempa2);
 
 			const __m128i temp22 = pbx;
 			const __m128i add12 = _mm_xor_si128(temp12, temp22);
@@ -104,7 +107,7 @@
 
 			const __m128i tempb1 = _mm_mulhrs_epi16(acc, temp12);
 			const __m128i tempb2 = _mm_xor_si128(tempb1, temp12);
-			_mm_store_si128(prandex, tempb2);
+			_mm_store_si128(prandex, wvx = tempb2);
 			break;
 		}
 		case 0xc:
@@ -128,7 +131,7 @@
 			if (dividend & 1)
 			{
 				const __m128i temp12 = kprandex;
-				_mm_store_si128(prandex, tempa2);
+				_mm_store_si128(prandex, wvx = tempa2);
 
 				const __m128i temp22 = pb0;
 				const __m128i add12 = _mm_xor_si128(temp12, temp22);
@@ -139,13 +142,13 @@
 
 				const __m128i tempb1 = _mm_mulhrs_epi16(acc, temp12);
 				const __m128i tempb2 = _mm_xor_si128(tempb1, temp12);
-				_mm_store_si128(prand, tempb2);
+				_mm_store_si128(prand, wvr = tempb2);
 			}
 			else
 			{
 				/* prandex first, as the daemon: matters when prand == prandex */
-				_mm_store_si128(prandex, tempa2);
-				_mm_store_si128(prand, kprandex);
+				_mm_store_si128(prandex, wvx = tempa2);
+				_mm_store_si128(prand, wvr = kprandex);
 				acc = _mm_xor_si128(pb0, acc);
 			}
 			break;
@@ -174,8 +177,8 @@
 			const __m128i tempa2 = _mm_mulhrs_epi16(acc, tempa1);
 
 			/* prandex first, as in case 0xc */
-			_mm_store_si128(prandex, _mm_xor_si128(tempa1, tempa2));
-			_mm_store_si128(prand, kprandex);
+			_mm_store_si128(prandex, wvx = _mm_xor_si128(tempa1, tempa2));
+			_mm_store_si128(prand, wvr = kprandex);
 
 			break;
 		}
@@ -216,8 +219,8 @@
 			const __m128i tempa3 = _mm_xor_si128(tempa1, tempa2);
 
 			const __m128i tempa4 = kprandex;
-			_mm_store_si128(prandex, tempa3);
-			_mm_store_si128(prand, tempa4);
+			_mm_store_si128(prandex, wvx = tempa3);
+			_mm_store_si128(prand, wvr = tempa4);
 			break;
 		}
 		case 0x18:
@@ -252,8 +255,8 @@
 
 			const __m128i tempa3 = kprandex;
 
-			_mm_store_si128(prandex, onekey);
-			_mm_store_si128(prand, _mm_xor_si128(tempa3, acc));
+			_mm_store_si128(prandex, wvx = onekey);
+			_mm_store_si128(prand, wvr = _mm_xor_si128(tempa3, acc));
 			//	_mm_store_si128(prand, tempa4);
 			break;
 		}
@@ -269,21 +272,25 @@
 			const __m128i tempa2 = _mm_xor_si128(tempa1, temp2);
 
 			const __m128i tempa3 = kprand;
-			_mm_store_si128(prand, tempa2);
+			_mm_store_si128(prand, wvr = tempa2);
 
 			acc = _mm_xor_si128(tempa3, acc);
 			const __m128i temp4 = pbx;
 			acc = _mm_xor_si128(temp4, acc);
 			const __m128i tempb1 = _mm_mulhrs_epi16(acc, tempa3);
-			*prandex = _mm_xor_si128(tempb1, tempa3);
+			*prandex = wvx = _mm_xor_si128(tempb1, tempa3);
 			//	_mm_store_si128(prandex, tempb2);
 			break;
 		}
 		}
 
 		/* VerusHash 2.3: one more step per round. p^qx and q^px are always
-		 * x03/x12 in some order. prand/prandex are reloaded: the step reads
-		 * this round's stored values, not kprand/kprandex. */
+		 * x03/x12 in some order. The step reads this round's STORED values,
+		 * not kprand/kprandex. Every case stores prand once and prandex once,
+		 * so *prand ^ *prandex is wvr ^ wvx, or 0 when both are the same slot;
+		 * forwarding it keeps a store-to-load round trip off the acc chain.
+		 * FORCE_VERUS_V23_RELOAD reloads from memory instead (the reference
+		 * form, kept for A/B and as the negative-control baseline). */
 		if (v23)
 		{
 			const uint64_t pi = selector & 3;
@@ -293,8 +300,14 @@
 			const __m128i p = _mm_load_si128(pbuf_copy + pi);
 			const __m128i rcst = _mm_set_epi64x(-1, i + 1);
 
-			const __m128i addp = _mm_xor_si128(pxq,
-				_mm_xor_si128(_mm_load_si128(prand), _mm_load_si128(prandex)));
+#if defined(FORCE_VERUS_V23_RELOAD)
+			const __m128i stored = _mm_xor_si128(_mm_load_si128(prand),
+			                                     _mm_load_si128(prandex));
+#else
+			const __m128i stored = prand_idx == prandex_idx
+				? _mm_set_epi64x(0, 0) : _mm_xor_si128(wvr, wvx);
+#endif
+			const __m128i addp = _mm_xor_si128(pxq, stored);
 			const __m128i clp = _mm_clmulepi64_si128(addp, addp, 0x10);
 			const __m128i p2 = _mm_xor_si128(_mm_xor_si128(p, clp), rcst);
 			const __m128i addq = _mm_xor_si128(qxp, p2);
