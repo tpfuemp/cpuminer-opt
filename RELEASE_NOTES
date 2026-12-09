@@ -73,6 +73,26 @@ If not what makes it happen or not happen?
 Change Log
 ----------
 
+v2026.12.1 (tpfuemp fork, based on v26.1)
+
+hoohashv110 (PePePoW) consensus fix. In v2026.09 and v2026.12 the Linux
+avx2, avx2-sha, avx512 and avx512-sha-vaes builds and all aarch64 builds
+computed the hash with fused multiply-add, which the PePePoW daemon does
+not: about two thirds of hashes did not match the chain. Pools still
+accepted such shares, but a block found with a wrong hash is invalid. The
+other Linux builds refused to start (self-test failure). The self-test now
+checks real mainnet blocks. Upgrade if you mine PePePoW.
+
+hoohashv110 on Windows: the self-test failed ("FP/consensus mismatch" at
+vector 0) because the Windows math library returns different results. The
+Windows builds now include the math library the PePePoW daemon uses
+(OpenLibm 0.8.7). Windows hoohash runs at about 0.7x Linux on the same CPU.
+
+Verus 2.3: about 1.7% faster on aarch64.
+
+The GFNI warning no longer sends CPUs without AVX-512 (Alder Lake and
+newer hybrids) to the avx512-sha-vaes build.
+
 v2026.12 (tpfuemp fork, based on v26.1)
 
 Verus: VerusHash 2.3. Verus mainnet switches to solution version 9 at

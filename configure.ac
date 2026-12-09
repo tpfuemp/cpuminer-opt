@@ -1,4 +1,4 @@
-AC_INIT([cpuminer-opt], [2026.12])
+AC_INIT([cpuminer-opt], [2026.12.1])
 
 AC_PREREQ([2.59c])
 AC_CANONICAL_SYSTEM
