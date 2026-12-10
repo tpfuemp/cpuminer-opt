@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <math.h>
 
@@ -198,6 +199,9 @@ static double SafeComplexTransform(double input) {
     return transformedValue * rounds;
 }
 
+// Bumped after every matrix fill; per-thread tables derived from a matrix key on it.
+static uint64_t hoo_mat_gen;
+
 static void generateHoohashMatrix(const uint8_t *hash, double mat[64][64]) {
     xoshiro_state state;
     xoshiro_init(&state, hash);
@@ -209,6 +213,7 @@ static void generateHoohashMatrix(const uint8_t *hash, double mat[64][64]) {
             mat[i][j] = (double)lower_4_bytes / (double)UINT32_MAX * normalize;
         }
     }
+    __atomic_add_fetch(&hoo_mat_gen, 1, __ATOMIC_RELEASE);
 }
 
 static double TransformFactor(double x) {
@@ -352,6 +357,16 @@ static inline int hoo_vany(hoo_vdi m)
 #endif
 #endif
 
+// Per-matrix cheap-term table in the integer kernel: +6.8% all-core on aarch64, neutral
+// all-core on x86 (7700K, 11700F). -DHOO_QTAB=0/1 overrides.
+#ifndef HOO_QTAB
+#if defined(__aarch64__)
+#define HOO_QTAB 1
+#else
+#define HOO_QTAB 0
+#endif
+#endif
+
 // Fixed-point heavy terms in the SIMD kernel. Off on aarch64 without HOO_Q, where
 // glibc's sin/cos/exp win on an A76 (-3.4%); with HOO_Q it wins there too (libm
 // calls spill the accumulator's vectors). -DHOO_FX=0/1 overrides.
@@ -441,7 +456,10 @@ static void HoohashMatrixMultiplicationVQ(double mat[64][64],
 #if !HOO_FX
     const double multiplier = 1234;
 #endif
-    const hoo_vdf scale = hoo_vbcast(0x1p40), magic = hoo_vbcast(0x1.8p52);
+#if !HOO_QTAB
+    const hoo_vdf scale = hoo_vbcast(0x1p40);
+#endif
+    const hoo_vdf magic = hoo_vbcast(0x1.8p52);
     const hoo_vdi magic_i = (hoo_vdi)magic;
     const hoo_vdi m50 = (hoo_vdi)hoo_vbcast(0.0) + ((1ll << 50) - 1);
     const hoo_vdi m40 = (hoo_vdi)hoo_vbcast(0.0) + ((1ll << 40) - 1);
@@ -449,6 +467,22 @@ static void HoohashMatrixMultiplicationVQ(double mat[64][64],
     const hoo_vdi thr = m50 * 0 + tq, zero = m50 * 0;
     hoo_vdi P = zero, amb = zero;
     int64_t prodq[HOO_LANES][64];
+
+#if HOO_QTAB
+    // a[i][j] = (mat[i][j] * divider) * 2^40, per matrix: the cheap term t * 2^40 is then
+    // a * vec, bit-identical (scaling by 2^40 is exact in either order).
+    static __thread double _ALIGN(64) atab[64][64];
+    static __thread const void *atab_mat;
+    static __thread uint64_t atab_gen;
+    const uint64_t gen = __atomic_load_n(&hoo_mat_gen, __ATOMIC_ACQUIRE);
+    if (atab_mat != (const void *)mat || atab_gen != gen) {
+        for (int i = 0; i < 64; i++)
+            for (int j = 0; j < 64; j++)
+                atab[i][j] = (mat[i][j] * divider) * 0x1p40;
+        atab_mat = mat;
+        atab_gen = gen;
+    }
+#endif
 
     for (int l = 0; l < HOO_LANES; l++) {
         uint32_t H[8] = {0};
@@ -473,9 +507,13 @@ static void HoohashMatrixMultiplicationVQ(double mat[64][64],
         for (int j = 0; j < 64; j++) {
             const double mv = mat[i][j];
             const hoo_vdf vec = *(const hoo_vdf *)vecT[j];
-            /* cheap term: the reference's double, then exactly round(t * 2^40) (t < 2048) */
-            const hoo_vdf t = hoo_vbcast(mv) * divider * vec;
-            hoo_vdi next = P + ((hoo_vdi)(t * scale + magic) - magic_i);
+            /* cheap term: the reference's double t * 2^40, rounded exactly (t < 2048) */
+#if HOO_QTAB
+            const hoo_vdf t = hoo_vbcast(atab[i][j]) * vec;
+#else
+            const hoo_vdf t = hoo_vbcast(mv) * divider * vec * scale;
+#endif
+            hoo_vdi next = P + ((hoo_vdi)(t + magic) - magic_i);
 #ifdef HOO_Q_TEST_ERR   // test hook: HOO_Q_TEST_ERR grid units of error per cheap step
             next += HOO_Q_TEST_ERR;
 #endif
@@ -763,6 +801,34 @@ static void hoohash_matrix_gen(const uint8_t *data, double mat[64][64])
     generateHoohashMatrix(matrixSeed, mat);
 }
 
+// BLAKE3 of an 80-byte pre-image whose first `fixed` bytes (>= 64) repeat across
+// calls: block 0 is compressed once per thread and reused while those bytes match.
+// One chunk, so the CV stack is never used. -DHOO_B3PRE=0 hashes in full.
+#ifndef HOO_B3PRE
+#define HOO_B3PRE 1
+#endif
+static inline void hoo_blake3_80(const uint8_t *buf, size_t fixed, uint8_t out[HOOHASH_HASH_SIZE])
+{
+    blake3_hasher h;
+#if HOO_B3PRE
+    static __thread uint8_t pre[80];
+    static __thread size_t pre_len;
+    static __thread blake3_hasher snap;
+    if (pre_len != fixed || memcmp(pre, buf, fixed)) {
+        blake3_hasher_init(&snap);
+        blake3_hasher_update(&snap, buf, fixed);
+        memcpy(pre, buf, fixed);
+        pre_len = fixed;
+    }
+    memcpy(&h, &snap, offsetof(blake3_hasher, cv_stack));
+    blake3_hasher_update(&h, buf + fixed, 80 - fixed);
+#else
+    blake3_hasher_init(&h);
+    blake3_hasher_update(&h, buf, 80);
+#endif
+    blake3_hasher_finalize(&h, out, HOOHASH_HASH_SIZE);
+}
+
 static void hoohashv110_core(const uint8_t *data, double mat[64][64],
                              uint8_t output[HOOHASH_HASH_SIZE])
 {
@@ -790,10 +856,7 @@ static void hoohashv110_core_lanes(const uint8_t data[HOO_LANES][80], double mat
     uint64_t nonce[HOO_LANES];
 
     for (int l = 0; l < HOO_LANES; l++) {
-        blake3_hasher hasher;
-        blake3_hasher_init(&hasher);
-        blake3_hasher_update(&hasher, data[l], 80);
-        blake3_hasher_finalize(&hasher, firstPass[l], HOOHASH_HASH_SIZE);
+        hoo_blake3_80(data[l], 76, firstPass[l]);   // nonce is bytes 76..79
         nonce[l] = (uint64_t)read_uint32_le(data[l] + 76);
     }
 
@@ -1022,12 +1085,9 @@ static void hoosat_hash_lanes( double mat[64][64], const uint32_t *pd,
 
    for ( int l = 0; l < HOO_LANES; l++ )
    {
-      blake3_hasher hasher;
       for ( int i = 0; i < 8; i++ )
          buf[72 + i] = (uint8_t)( nonce[l] >> ( 8 * i ) );
-      blake3_hasher_init( &hasher );
-      blake3_hasher_update( &hasher, buf, 80 );
-      blake3_hasher_finalize( &hasher, fp[l], HOOHASH_HASH_SIZE );
+      hoo_blake3_80( buf, 72, fp[l] );   // nonce is bytes 72..79
    }
 
 #if HOO_LANES == 1
