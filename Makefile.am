@@ -27,7 +27,8 @@ endif
 
 # config-template.json is the config example; there is no example-cfg.json.
 EXTRA_DIST = config-template.json nomacro.pl algo/randomx/prefix-syms.sh \
-  algo/hoohash/hoo-olm-prelude.h algo/hoohash/openlibm
+  algo/hoohash/hoo-olm-prelude.h algo/hoohash/openlibm \
+  algo/hoohash/hoohash-fx.h algo/hoohash/hoohash-fx-consts.h
 
 SUBDIRS = compat
 

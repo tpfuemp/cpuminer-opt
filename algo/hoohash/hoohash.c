@@ -244,9 +244,12 @@ static void HoohashMatrixMultiplication(double mat[64][64], const uint8_t *hashB
     for (int i = 0; i < 64; i++) {
         for (int j = 0; j < 64; j++) {
             if (sw <= 0.02) {
-                double input = (mat[i][j] * hashXor * (double)vector[j] + nonceMod);
-                double output_val = SafeComplexTransform(input) * (double)vector[j] * multiplier;
-                product[i] += output_val;
+                // v == 0 adds exactly +0.0 and leaves sw as is: skip the transform.
+                if (vector[j]) {
+                    double input = (mat[i][j] * hashXor * (double)vector[j] + nonceMod);
+                    double output_val = SafeComplexTransform(input) * (double)vector[j] * multiplier;
+                    product[i] += output_val;
+                }
             } else {
                 double output_val = mat[i][j] * divider * (double)vector[j];
                 product[i] += output_val;
@@ -281,6 +284,9 @@ static void HoohashMatrixMultiplication(double mat[64][64], const uint8_t *hashB
 #ifndef HOO_LANES
 #if defined(__AVX__)
 #define HOO_LANES 4
+#define HOO_SIMD  1
+#elif defined(__SSE4_1__)       /* sse42 tiers: _mm_floor_pd needs SSE4.1 */
+#define HOO_LANES 2
 #define HOO_SIMD  1
 #elif defined(__aarch64__)
 #define HOO_LANES 2
@@ -336,6 +342,76 @@ static inline int hoo_vany(hoo_vdi m)
 #error "HOO_SIMD: no vector floor/any for this target+width; use the scalar path"
 #endif
 
+// Integer row accumulator in the SIMD kernel (HoohashMatrixMultiplicationVQ). Off
+// on AVX without AVX2, which has no 256-bit integer ops (-32%). -DHOO_Q=0/1 overrides.
+#ifndef HOO_Q
+#if defined(__AVX__) && !defined(__AVX2__)
+#define HOO_Q 0
+#else
+#define HOO_Q 1
+#endif
+#endif
+
+// Fixed-point heavy terms in the SIMD kernel. Off on aarch64 without HOO_Q, where
+// glibc's sin/cos/exp win on an A76 (-3.4%); with HOO_Q it wins there too (libm
+// calls spill the accumulator's vectors). -DHOO_FX=0/1 overrides.
+#ifndef HOO_FX
+#if defined(__aarch64__) && !HOO_Q
+#define HOO_FX 0
+#else
+#define HOO_FX 1
+#endif
+#endif
+#if HOO_FX
+#ifdef HOO_FX_STATS
+uint64_t hoo_fx_fallbacks, hoo_fx_lanes;
+#endif
+#include "hoohash-fx.h"
+
+// SafeComplexTransform(input) * v * 1234 for the batched kernel. Medium and
+// Intermediate terms use the fixed-point path and return a bound *eb on the
+// distance to the reference's double; every other case is the reference itself
+// (same expressions, *eb = 0). The caller falls back to the exact kernel when a
+// decision lies within the accumulated bound, so digests stay bit-exact.
+static inline double hoo_heavy_term(double input, double v, double *eb)
+{
+    const double multiplier = 1234;
+    const double tf1 = (input * COMPLEX_TRANSFORM_MULTIPLIER) / 8.0 - floor((input * COMPLEX_TRANSFORM_MULTIPLIER) / 8.0);
+    const double tf2 = (input * COMPLEX_TRANSFORM_MULTIPLIER) / 4.0 - floor((input * COMPLEX_TRANSFORM_MULTIPLIER) / 4.0);
+    double y, t;
+    if (tf2 < 0.25)      y = input + (1 + tf2);
+    else if (tf2 < 0.5)  y = input - (1 + tf2);
+    else if (tf2 < 0.75) y = input * (1 + tf2);
+    else                 y = input / (1 + tf2);
+    *eb = 0.0;
+    if (tf1 < 0.66 && y >= 1048576.0) {
+        int64_t s, c;
+        if (fx_sincos_big(y, &s, &c)) {
+            const uint32_t kv = (uint32_t)v * 1234u;
+            double r;
+            if (tf1 < 0.33) {          // exp(s + c) * kv = e * kv * 2^(k-31)
+                int k;
+                r = (double)(fx_exp(s + c, &k) * kv) * ldexp(1.0, k - 31);
+                *eb = r * ((FX_EXP_REL + 2.0 * FX_SC_ERR) * 1.0001 + 1e-15);
+            } else {                   // sin^2 * kv, |s^2 - sin^2| <= 2 FX_SC_ERR + 2^-31
+                const uint64_t as = (uint64_t)(s < 0 ? -s : s);
+                r = (double)(((as * as + 0x40000000ull) >> 31) * kv) * 0x1p-31;
+                *eb = (double)kv * (2.0 * FX_SC_ERR + 0x1p-30 + 1e-15);
+            }
+#ifdef HOO_FX_TEST_ERR   // test hook: inject HOO_FX_TEST_ERR x the reported bound
+            r += HOO_FX_TEST_ERR * *eb;
+#endif
+            return r;
+        }
+    }
+    if (tf1 < 0.33)      t = MediumComplexNonLinear(y);
+    else if (tf1 < 0.66) t = IntermediateComplexNonLinear(y);
+    else                 t = HighComplexNonLinear(y);
+    if (isnan(t) || isinf(t)) t = SafeComplexTransform(input);
+    return t * v * multiplier;
+}
+#endif
+
 static inline hoo_vdf hoo_vbcast(double x)
 {
     hoo_vdf r;
@@ -344,18 +420,159 @@ static inline hoo_vdf hoo_vbcast(double x)
     return r;                        /* loop-invariant, hoisted out of the loop */
 }
 
+#if HOO_Q
+#if !HOO_FX && defined(HOO_FX_STATS)
+uint64_t hoo_fx_fallbacks, hoo_fx_lanes;
+#endif
+// Integer row accumulator: P = prod * 2^40 in int64 lanes. Only prod mod 1024 (the
+// sw decisions) and floor(prod) leave the multiply, and every term is >= 0, so P
+// is monotone and < 2^63 (prod < 2^23). Each term is the reference's own double,
+// rounded to the 2^-40 grid (<= 1 unit per step). The reference's add roundings are
+// <= 64 * ulp(prod) / 2 <= P * 2^-47, so a lane whose decision or row-end floor lies
+// within e = (P >> 46) + 128 (+ fixed-point bound) falls back to the exact kernel.
+static void HoohashMatrixMultiplicationVQ(double mat[64][64],
+        const uint8_t hashBytes[HOO_LANES][HOOHASH_HASH_SIZE],
+        uint8_t output[HOO_LANES][HOOHASH_HASH_SIZE], const uint64_t *nonce)
+{
+    double _ALIGN(64) vecT[64][HOO_LANES];
+    typedef uint64_t hoo_vdu __attribute__((vector_size(HOO_LANES * 8)));   // P >= 0: logical shift vectorizes
+    hoo_vdf hashXor, nonceMod;
+    const double divider = 0.0001;
+#if !HOO_FX
+    const double multiplier = 1234;
+#endif
+    const hoo_vdf scale = hoo_vbcast(0x1p40), magic = hoo_vbcast(0x1.8p52);
+    const hoo_vdi magic_i = (hoo_vdi)magic;
+    const hoo_vdi m50 = (hoo_vdi)hoo_vbcast(0.0) + ((1ll << 50) - 1);
+    const hoo_vdi m40 = (hoo_vdi)hoo_vbcast(0.0) + ((1ll << 40) - 1);
+    const int64_t tq = (int64_t)(0.02 * 1024.0 * 0x1p40);   // exact: 1024 * 2^40 is a power of 2
+    const hoo_vdi thr = m50 * 0 + tq, zero = m50 * 0;
+    hoo_vdi P = zero, amb = zero;
+    int64_t prodq[HOO_LANES][64];
+
+    for (int l = 0; l < HOO_LANES; l++) {
+        uint32_t H[8] = {0};
+        ConvertBytesToUint32Array(H, hashBytes[l]);
+        hashXor[l] = (double)(H[0] ^ H[1] ^ H[2] ^ H[3] ^ H[4] ^ H[5] ^ H[6] ^ H[7]);
+        nonceMod[l] = (double)(nonce[l] & 0xFF);
+        for (int i = 0; i < 32; i++) {
+            vecT[2 * i][l] = (double)(hashBytes[l][i] >> 4);
+            vecT[2 * i + 1][l] = (double)(hashBytes[l][i] & 0x0F);
+        }
+    }
+
+    // wide = d within Ew of the heavy region [0, thr] (mod 2^50): a superset of the
+    // heavy lanes and of every ambiguity window, so one compare drives the branch and
+    // the exact check runs per lane inside it. Ew >= e for any P < 2^63.
+    const int64_t m50s = (1ll << 50) - 1, cE = (1ll << 17) + 128;
+    hoo_vdi d = zero, wide = zero - 1;    // sw = 0 at the start: every lane takes the heavy step
+    for (int i = 0; i < 64; i++) {
+        hoo_vdi ebq = zero;               // fixed-point bound, 2^-40 units
+        hoo_vdi Ew = zero + cE, lim = thr + 2 * Ew;
+        P = zero;
+        for (int j = 0; j < 64; j++) {
+            const double mv = mat[i][j];
+            const hoo_vdf vec = *(const hoo_vdf *)vecT[j];
+            /* cheap term: the reference's double, then exactly round(t * 2^40) (t < 2048) */
+            const hoo_vdf t = hoo_vbcast(mv) * divider * vec;
+            hoo_vdi next = P + ((hoo_vdi)(t * scale + magic) - magic_i);
+#ifdef HOO_Q_TEST_ERR   // test hook: HOO_Q_TEST_ERR grid units of error per cheap step
+            next += HOO_Q_TEST_ERR;
+#endif
+
+            if (__builtin_expect(hoo_vany(wide), 0)) {
+                const hoo_vdi mask = (d <= thr);
+                hoo_vdi slow = next;
+                for (int l = 0; l < HOO_LANES; l++) {
+                    if (!wide[l]) continue;
+                    // this step's decision (d from P, j > 0; j == 0 was checked at row end)
+                    if (j > 0 && P[l] != 0) {
+                        const int64_t e = (int64_t)((uint64_t)P[l] >> 46) + 128 + ebq[l], x = d[l];
+                        if ((x >= tq - e && x <= tq + e) || x <= e || x >= m50s - e)
+                            amb[l] = -1;
+                    }
+                    if (!mask[l]) continue;
+                    slow[l] = P[l];
+                    if (vecT[j][l] == 0.0) continue;
+                    double input = (mv * hashXor[l] * vecT[j][l] + nonceMod[l]);
+#if HOO_FX
+                    double e;
+                    double r = hoo_heavy_term(input, vecT[j][l], &e);
+                    if (e != 0.0) {
+                        ebq[l] += (int64_t)(e * 0x1p40) + 1;
+                        Ew[l] = cE + ebq[l];
+                        lim[l] = tq + 2 * Ew[l];
+                    }
+#else
+                    double r = SafeComplexTransform(input) * vecT[j][l] * multiplier;
+#endif
+                    slow[l] = P[l] + (int64_t)(r * 0x1p40 + 0.5);   // r >= 0, < 2^17
+                }
+                next = (slow & mask) | (next & ~mask);
+            }
+            P = next;
+            d = P & m50;
+            wide = (((d + Ew) & m50) <= lim);
+        }
+        {   // the row's last decision (used by the next row) and the row-end floor
+            const hoo_vdi e = (hoo_vdi)((hoo_vdu)P >> 46) + 128 + ebq, f = P & m40;
+            amb |= (P != zero) & (((d >= thr - e) & (d <= thr + e)) | (d <= e) | (d >= m50 - e)
+                                  | (f <= e) | (f >= m40 - e));
+        }
+        for (int l = 0; l < HOO_LANES; l++)
+            prodq[l][i] = P[l];
+    }
+
+    for (int l = 0; l < HOO_LANES; l++) {
+        uint8_t result[32];
+        for (int i = 0; i < 64; i += 2)
+            result[i / 2] = hashBytes[l][i / 2]
+                ^ (uint8_t)(((uint64_t)(prodq[l][i] >> 40) + (uint64_t)(prodq[l][i + 1] >> 40)) & 0xFF);
+        blake3_hasher hasher;
+        blake3_hasher_init(&hasher);
+        blake3_hasher_update(&hasher, result, HOOHASH_HASH_SIZE);
+        blake3_hasher_finalize(&hasher, output[l], HOOHASH_HASH_SIZE);
+#ifdef HOO_FX_TEST_NOFALLBACK
+        amb[l] = 0;
+#endif
+        if (amb[l]) {
+            HoohashMatrixMultiplication(mat, hashBytes[l], output[l], nonce[l]);
+#ifdef HOO_FX_STATS
+            hoo_fx_fallbacks++;
+#endif
+        }
+#ifdef HOO_FX_STATS
+        hoo_fx_lanes++;
+#endif
+    }
+}
+#endif   /* HOO_Q */
+
 static void HoohashMatrixMultiplicationV(double mat[64][64],
         const uint8_t hashBytes[HOO_LANES][HOOHASH_HASH_SIZE],
         uint8_t output[HOO_LANES][HOOHASH_HASH_SIZE], const uint64_t *nonce)
 {
+#if HOO_Q
+    HoohashMatrixMultiplicationVQ(mat, hashBytes, output, nonce);
+    return;
+#endif
     double _ALIGN(64) vecT[64][HOO_LANES];    /* transposed: lanes contiguous per j */
     uint8_t vector[HOO_LANES][64];
     double product[HOO_LANES][64];
     hoo_vdf hashXor, nonceMod, sw;
     const double divider = 0.0001;
+#if !HOO_FX
     const double multiplier = 1234;
+#endif
     const hoo_vdf granularity = hoo_vbcast(1024.0);
     const hoo_vdf thresh      = hoo_vbcast(0.02);
+#if HOO_FX
+    // Per-row bound on |prod - reference prod| (fixed-point terms), plus slack for
+    // the double adds rounding differently after a term differs (prod < 2^23).
+    const hoo_vdf zero = hoo_vbcast(0.0), slack = hoo_vbcast(0x1p-21);
+    const hoo_vdf b_lo = hoo_vbcast(0.02 * 1024.0), b_hi = hoo_vbcast(1024.0);
+    hoo_vdi amb = (hoo_vdi)zero;
+#endif
 
     for (int l = 0; l < HOO_LANES; l++) {
         uint32_t H[8] = {0};
@@ -373,6 +590,10 @@ static void HoohashMatrixMultiplicationV(double mat[64][64],
 
     for (int i = 0; i < 64; i++) {
         hoo_vdf prod = hoo_vbcast(0.0);
+#if HOO_FX
+        hoo_vdf eb = zero;
+        int fx_row = 0;
+#endif
         for (int j = 0; j < 64; j++) {
             const double mv = mat[i][j];
             const hoo_vdf m = hoo_vbcast(mv);
@@ -387,10 +608,17 @@ static void HoohashMatrixMultiplicationV(double mat[64][64],
                    reference. Blend finished products, never intermediates. */
                 hoo_vdf slow = next;
                 for (int l = 0; l < HOO_LANES; l++) {
-                    if (!mask[l]) continue;
+                    /* v == 0: next[l] = prod + 0.0 is already exact */
+                    if (!mask[l] || vecT[j][l] == 0.0) continue;
                     double p = prod[l];
                     double input = (mv * hashXor[l] * vecT[j][l] + nonceMod[l]);
+#if HOO_FX
+                    double e;
+                    p += hoo_heavy_term(input, vecT[j][l], &e);
+                    if (e != 0.0) { eb[l] += e; fx_row = 1; }
+#else
                     p += SafeComplexTransform(input) * vecT[j][l] * multiplier;
+#endif
                     slow[l] = p;
                 }
                 next = (hoo_vdf)(((hoo_vdi)slow & mask) | ((hoo_vdi)next & ~mask));
@@ -398,7 +626,19 @@ static void HoohashMatrixMultiplicationV(double mat[64][64],
 
             prod = next;
             sw = prod / granularity - hoo_vfloor(prod / granularity);
+#if HOO_FX
+            if (fx_row) {   // sw <= 0.02 decision (and the mod-1024 wrap) within the bound
+                const hoo_vdf d = sw * granularity, es = eb + slack;
+                amb |= (eb > zero) & (((d >= b_lo - es) & (d <= b_lo + es)) | (d <= es) | (d >= b_hi - es));
+            }
+#endif
         }
+#if HOO_FX
+        if (fx_row) {       // row-end floor within the bound
+            const hoo_vdf f = prod - hoo_vfloor(prod), es = eb + slack;
+            amb |= (eb > zero) & ((f <= es) | (f >= hoo_vbcast(1.0) - es));
+        }
+#endif
         for (int l = 0; l < HOO_LANES; l++)
             product[l][i] = prod[l];
     }
@@ -418,6 +658,20 @@ static void HoohashMatrixMultiplicationV(double mat[64][64],
         blake3_hasher_init(&hasher);
         blake3_hasher_update(&hasher, result, HOOHASH_HASH_SIZE);
         blake3_hasher_finalize(&hasher, output[l], HOOHASH_HASH_SIZE);
+#if HOO_FX
+#ifdef HOO_FX_TEST_NOFALLBACK
+        amb[l] = 0;
+#endif
+        if (amb[l]) {       // too close to call: the exact scalar kernel decides
+            HoohashMatrixMultiplication(mat, hashBytes[l], output[l], nonce[l]);
+#ifdef HOO_FX_STATS
+            hoo_fx_fallbacks++;
+#endif
+        }
+#ifdef HOO_FX_STATS
+        hoo_fx_lanes++;
+#endif
+#endif
     }
 }
 #endif   /* HOO_SIMD */
@@ -453,9 +707,11 @@ static void HoohashMatrixMultiplicationN(double mat[64][64],
             const double m = mat[i][j];   /* shared by all lanes */
             for (int l = 0; l < HOO_LANES; l++) {
                 if (sw[l] <= 0.02) {
-                    double input = (m * hashXor[l] * (double)vector[l][j] + nonceMod[l]);
-                    double output_val = SafeComplexTransform(input) * (double)vector[l][j] * multiplier;
-                    product[l][i] += output_val;
+                    if (vector[l][j]) {   /* v == 0 adds +0.0: skip */
+                        double input = (m * hashXor[l] * (double)vector[l][j] + nonceMod[l]);
+                        double output_val = SafeComplexTransform(input) * (double)vector[l][j] * multiplier;
+                        product[l][i] += output_val;
+                    }
                 } else {
                     double output_val = m * divider * (double)vector[l][j];
                     product[l][i] += output_val;
