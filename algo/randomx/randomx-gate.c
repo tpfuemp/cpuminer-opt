@@ -350,17 +350,35 @@ static size_t rx_get_workspace_size( void )
 
 bool register_randomx_algo( algo_gate_t *gate )
 {
-   gate->scanhash            = (void*)&scanhash_randomx;
-   gate->get_new_work        = (void*)&rx_get_new_work;
+   const bool scash = opt_algo == ALGO_RANDOMX_SCASH;
+
+   /* getblocktemplate would need the RandomX hash appended to the submitted
+    * header, which the shared submit path cannot do. */
+   if ( scash && !have_stratum && !opt_benchmark )
+   {
+      applog( LOG_ERR, "%s: only stratum pools are supported",
+              algo_names[ opt_algo ] );
+      return false;
+   }
+
    gate->miner_thread_init   = (void*)&rx_miner_thread_init;
    gate->miner_thread_free   = (void*)&rx_miner_thread_free;
-   gate->build_stratum_request = (void*)&rx_build_stratum_request;
    gate->get_workspace_size  = (void*)&rx_get_workspace_size;
 
-   /* Points the shared miner loop's nonce tracking at the scratch word past the
-    * blob; see RX_NONCE_WORD. ntime_index / nbits_index stay at their defaults
-    * because a Monero blob has neither and nothing on this path reads them. */
-   gate->nonce_index = RX_NONCE_WORD;
+   /* Scash keeps the bitcoin defaults for work, nonce and submit. */
+   if ( scash )
+      gate->scanhash         = (void*)&scanhash_randomx_scash;
+   else
+   {
+      gate->scanhash            = (void*)&scanhash_randomx;
+      gate->get_new_work        = (void*)&rx_get_new_work;
+      gate->build_stratum_request = (void*)&rx_build_stratum_request;
+
+      /* Points the shared miner loop's nonce tracking at the scratch word past the
+       * blob; see RX_NONCE_WORD. ntime_index / nbits_index stay at their defaults
+       * because a Monero blob has neither and nothing on this path reads them. */
+      gate->nonce_index = RX_NONCE_WORD;
+   }
 
    /* The vendored core picks JIT vs interpreter and hard vs soft AES at runtime
     * from rx_core->get_flags(), so it runs anywhere. This set is only what it
@@ -376,8 +394,11 @@ bool register_randomx_algo( algo_gate_t *gate )
     * pool unit is 2**-32 internal units. Left at 1.0, every share-derived
     * hashrate in the shared reporting code comes out 2**32 too high. It never
     * affects the target actually scanned against -- that is work->rx_target,
-    * straight from the pool. */
-   opt_target_factor = EXP32;
+    * straight from the pool.
+    *
+    * Scash's network difficulty is on the bitcoin scale; pools send share
+    * difficulty scaled by 65536. */
+   opt_target_factor = scash ? 65536. : EXP32;
 
    if ( !rx_vm_pool_init( opt_n_threads > 0 ? opt_n_threads : 1 ) )
    {
@@ -389,7 +410,7 @@ bool register_randomx_algo( algo_gate_t *gate )
     * rx/0's argon salt -- i.e. before any variant is applied. It validates the
     * engine (argon2 fill, interpreter, JIT, both AES paths), all of which a
     * salt-only variant shares bit for bit. */
-   if ( !rx_kat_selftest() )
+   if ( !rx_variant_selftest_rx0() )
    {
       applog( LOG_ERR, "RandomX self-test FAILED -- refusing to mine" );
       return false;

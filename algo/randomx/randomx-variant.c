@@ -18,6 +18,7 @@
 #include "randomx/randomx.h"
 #include "miner.h"
 #include "config/sfx.h"
+#include "config/scash.h"
 #include "randomx-core.h"
 
 /* Set in the vendored core (randomx/dataset.cpp). Defaults to rx/0's salt. */
@@ -41,6 +42,10 @@ static const rx_variant_t rx_variants[] =
    /* Tier 1: stock core, salt applied at runtime. */
    { ALGO_RANDOMX_SFX, "rx/sfx", RX_SALT( RANDOMX_ARGON_SALT_SFX ),
                                        rx_kat_sfx_vector, NULL },
+
+   /* Not a Monero-dialect algo; see rx_algo_key_from_ntime(). */
+   { ALGO_RANDOMX_SCASH, "rx/scash", RX_SALT( RANDOMX_ARGON_SALT_SCASH ),
+                                       rx_variant_scash_vectors, NULL },
 
    /* Tier 2: its own compiled core, so the salt is already baked in and must
     * NOT also be set at runtime -- config/wow.h supplied it at compile time. */
@@ -375,9 +380,21 @@ bool rx_variant_select_plain( int algo )
    return false;
 }
 
+bool rx_algo_key_from_ntime( int algo )
+{
+   return algo == ALGO_RANDOMX_SCASH;
+}
+
+bool rx_algo_prepares_seed( int algo )
+{
+   return rx_algo_uses_monero_stratum( algo ) || rx_algo_key_from_ntime( algo );
+}
+
 bool rx_algo_uses_monero_stratum( int algo )
 {
    size_t i;
+   if ( rx_algo_key_from_ntime( algo ) )
+      return false;
    for ( i = 0; i < sizeof rx_variants / sizeof *rx_variants; i++ )
       if ( rx_variants[i].algo == algo )
          return true;
@@ -394,8 +411,39 @@ const char *rx_variant_pool_algo( void )
    return rx_cur->pool_algo;
 }
 
-/* Applies `algo`'s salt to the core. Must run before the first cache init and
- * not again -- see the note in randomx/dataset.cpp. */
+/* rx/0's compile-time salt, saved before a variant first replaces it. */
+static const unsigned char *rx_stock_salt;
+static unsigned int         rx_stock_salt_len;
+
+static void rx_save_stock_salt( void )
+{
+   if ( rx_stock_salt )
+      return;
+   rx_stock_salt     = randomx_argon_salt;
+   rx_stock_salt_len = randomx_argon_salt_len;
+}
+
+/* After a runtime switch away from a tier-1 variant its salt is still in force,
+ * and the vectors are rx/0's. */
+bool rx_variant_selftest_rx0( void )
+{
+   const unsigned char *salt;
+   unsigned int len;
+   bool ok;
+
+   rx_save_stock_salt();
+   salt = randomx_argon_salt;
+   len  = randomx_argon_salt_len;
+   randomx_argon_salt     = rx_stock_salt;
+   randomx_argon_salt_len = rx_stock_salt_len;
+   ok = rx_kat_selftest();
+   randomx_argon_salt     = salt;
+   randomx_argon_salt_len = len;
+   return ok;
+}
+
+/* Puts `algo`'s core and salt in force. Runs again on a runtime algo switch,
+ * so both are always set, not only when the variant overrides them. */
 bool rx_variant_select( int algo )
 {
    size_t i;
@@ -406,6 +454,14 @@ bool rx_variant_select( int algo )
          continue;
 
       rx_cur = &rx_variants[i];
+
+      const rx_core_t *core = rx_cur->core ? rx_cur->core : &rx_core_stock;
+      const unsigned char *salt;
+      rx_save_stock_salt();
+      salt = rx_cur->salt ? rx_cur->salt : rx_stock_salt;
+
+      if ( core != rx_core || salt != randomx_argon_salt )
+         rx_vm_release_dataset();
 
       if ( rx_cur->salt )
       {
@@ -418,20 +474,21 @@ bool rx_variant_select( int algo )
                     rx_cur->pool_algo, rx_cur->salt_len );
             return false;
          }
-         randomx_argon_salt     = rx_cur->salt;
-         randomx_argon_salt_len = rx_cur->salt_len;
       }
+      randomx_argon_salt     = salt;
+      randomx_argon_salt_len = rx_cur->salt ? rx_cur->salt_len
+                                            : rx_stock_salt_len;
 
       /* Point every core call at this variant's core before anything
-       * allocates. Tier-1 variants stay on the stock core. */
-      if ( rx_cur->core )
-         rx_core = rx_cur->core;
+       * allocates. Tier-1 variants use the stock core. */
+      rx_core = core;
 
-      applog( LOG_INFO, "RandomX variant %s (core %s, argon salt %lu bytes, "
+      applog( LOG_INFO, "RandomX variant %s (core %s, argon salt %u bytes, "
                         "cache %lu MiB x%lu, scratchpad %lu KiB, %lu programs "
                         "x %lu iterations of %lu instructions, ssl %lu)",
               rx_cur->pool_algo, rx_core->name,
-              rx_core->argon_salt_len(),
+              rx_cur->salt ? rx_cur->salt_len
+                           : (unsigned) rx_core->argon_salt_len(),
               rx_core->argon_memory() / 1024,
               rx_core->argon_iterations(),
               rx_core->scratchpad_size() / 1024,

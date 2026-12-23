@@ -34,6 +34,12 @@ bool rx_algo_uses_monero_stratum( int algo )
    return false;
 }
 
+bool rx_algo_prepares_seed( int algo )
+{
+   (void)algo;
+   return false;
+}
+
 /* Lets register_k12_algo() refuse up front: k12 borrows this dialect, so in a
  * --disable-randomx build it has no wire to speak and must not fall back to
  * the bitcoin stratum. */

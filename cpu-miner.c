@@ -3459,7 +3459,7 @@ static void *stratum_thread(void *userdata )
             {
                /* RandomX: the dataset must match the job's seed_hash before
                 * any thread hashes. Nothing is running yet at this point. */
-               if ( rx_algo_uses_monero_stratum( opt_algo )
+               if ( rx_algo_prepares_seed( opt_algo )
                     && !rx_stratum_prepare_seed( &stratum ) )
                {
                   applog( LOG_ERR, "RandomX: dataset init failed" );
@@ -3563,7 +3563,7 @@ static void *stratum_thread(void *userdata )
              * want g_work_lock, so the rebuild must run here -- after
              * restart_threads() and before stratum_gen_work takes g_work_lock.
              * Inside stratum_gen_work it deadlocks. */
-            if ( rx_algo_uses_monero_stratum( opt_algo ) )
+            if ( rx_algo_prepares_seed( opt_algo ) )
             {
                restart_threads();
                if ( !rx_stratum_prepare_seed( &stratum ) )

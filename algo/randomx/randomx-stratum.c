@@ -320,6 +320,12 @@ bool rx_stratum_prepare_seed( struct stratum_ctx *sctx )
    }
 
    pthread_mutex_lock( &sctx->work_lock );
+   if ( rx_algo_key_from_ntime( opt_algo ) )
+   {
+      rx_scash_job_seed( seed, sctx->job.ntime );
+      pthread_mutex_unlock( &sctx->work_lock );
+      return rx_seed_update( seed );
+   }
    if ( !sctx->job.rx_job )
    {
       pthread_mutex_unlock( &sctx->work_lock );

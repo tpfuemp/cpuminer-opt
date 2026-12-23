@@ -99,6 +99,7 @@ Per-algorithm documentation lives in [`algorithms/`](algorithms/):
 - [SkyDoge](algorithms/skydoge.md) — SkyDoge
 - [SHA3T](algorithms/sha3t.md) — Fjarcode (FJAR), BitcoinIII (BC3) before block 64360
 - [HeavyHash](algorithms/heavyhash.md) — Optical Bitcoin (OBTC), Ursula (URSA)
+- [RandomX for Scash](algorithms/randomx-scash.md) — Satoshi Cash (SCASH)
 - [Simple & legacy hashes](algorithms/simple-hashes.md) — sha256d, blake, keccak, groestl, skein, quark and more
 
 ---

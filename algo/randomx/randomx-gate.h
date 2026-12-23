@@ -51,6 +51,12 @@ struct randomx_vm;
  * deadlock note in randomx-vm.c). */
 bool rx_seed_update( const unsigned char *seed );
 
+/* Is the dataset in force the one for `seed`? Caller holds the read lock. */
+bool rx_seed_is_current( const unsigned char *seed );
+/* Drop cache and dataset. Call before changing rx_core or the argon salt: both
+ * belong to the core and salt that built them. */
+void rx_vm_release_dataset( void );
+
 bool rx_vm_pool_init( int nthreads );
 void rx_vm_free( int thr_id );
 struct randomx_vm *rx_vm_get( int thr_id );   /* caller holds the read lock */
@@ -107,6 +113,13 @@ unsigned rx_algo_nonce_bytes( int algo );
  * True for every RandomX variant, which all key a dataset on it. */
 bool rx_algo_needs_seed( int algo );
 
+/* A RandomX algo on the bitcoin stratum, whose dataset key follows from the
+ * header's nTime instead of arriving with the job. */
+bool rx_algo_key_from_ntime( int algo );
+
+/* Must rx_stratum_prepare_seed() run before a job is published? */
+bool rx_algo_prepares_seed( int algo );
+
 /* True when the real Monero stratum is compiled in, false in the
  * --disable-randomx stub build. Lets a non-RandomX consumer of this dialect
  * refuse at registration instead of silently talking the wrong protocol. */
@@ -115,9 +128,12 @@ bool rx_stratum_available( void );
 const rx_variant_t *rx_variant( void );
 const char *rx_variant_pool_algo( void );
 
-/* Applies the variant's salt to the core. Must be called before the first
- * cache init and never again. */
+/* Puts the variant's core and salt in force, dropping a dataset built under
+ * another one. Must not run while a miner thread hashes. */
 bool rx_variant_select( int algo );
+
+/* rx_kat_selftest() under rx/0's own salt, whichever variant is in force. */
+bool rx_variant_selftest_rx0( void );
 
 /* Points the current-variant pointer at `algo`'s row and does nothing else --
  * no salt, no core switch, no banner. For a dialect-only member of the table
@@ -160,6 +176,15 @@ bool register_randomx_algo( algo_gate_t *gate );
  * past the blob, so the generic get_new_work cannot be used. */
 void rx_get_new_work( struct work *work, struct work *g_work,
                       int thr_id, uint32_t *end_nonce_ptr );
+
+/* --- randomx-scash.c : 112-byte bitcoin header, commitment vs target ---- */
+
+int  scanhash_randomx_scash( struct work *work, uint32_t max_nonce,
+                             uint64_t *hashes_done, struct thr_info *mythr );
+/* Dataset key for a job, from the 4 raw ntime bytes of mining.notify. */
+void rx_scash_job_seed( unsigned char seed[32], const unsigned char *ntime );
+/* rx/scash: the mainnet genesis block. */
+bool rx_variant_scash_vectors( void );
 
 /* --- randomx-kat.c ------------------------------------------------------ */
 

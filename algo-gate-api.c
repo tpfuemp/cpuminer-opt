@@ -369,6 +369,7 @@ case ALGO_ARGON2ID1024: rc = register_argon2id1024_algo  ( gate ); break;
     case ALGO_QUARK:        rc = register_quark_algo         ( gate ); break;
     case ALGO_QUBIT:        rc = register_qubit_algo         ( gate ); break;
     case ALGO_RANDOMX:      rc = register_randomx_algo       ( gate ); break;
+    case ALGO_RANDOMX_SCASH: rc = register_randomx_algo      ( gate ); break;
     case ALGO_RANDOMX_SFX:  rc = register_randomx_algo       ( gate ); break;
     case ALGO_PANTHERA:     rc = register_randomx_algo       ( gate ); break;
     case ALGO_RANDOMX_WOW:  rc = register_randomx_algo       ( gate ); break;
@@ -493,6 +494,8 @@ const char* const algo_alias_map[][2] =
   { "monero",            "randomx"        },
   { "xmr",               "randomx"        },
   { "rx/sfx",            "randomx-sfx"    },   /* pool-side name         */
+  { "rx/scash",          "randomx-scash"  },
+  { "randomscash",       "randomx-scash"  },   /* zpool                  */
   { "rx/wow",            "randomx-wow"    },
   { "rx/arq",            "randomx-arq"    },
   { "rx/graft",          "randomx-graft"  },

@@ -391,6 +391,26 @@ bool rx_seed_update( const unsigned char *seed )
    return ok;
 }
 
+bool rx_seed_is_current( const unsigned char *seed )
+{
+   return rx_seed_valid && !memcmp( rx_seed, seed, 32 );
+}
+
+void rx_vm_release_dataset( void )
+{
+   if ( !rx_initialised )
+      return;
+   pthread_rwlock_wrlock( &rx_lock );
+   if ( rx_dataset ) rx_core->release_dataset( rx_dataset );
+   if ( rx_cache )   rx_core->release_cache( rx_cache );
+   rx_dataset      = NULL;
+   rx_cache        = NULL;
+   rx_seed_valid   = false;
+   rx_vm_lp_warned = false;
+   rx_initialised  = false;
+   pthread_rwlock_unlock( &rx_lock );
+}
+
 uint64_t rx_current_epoch( void )
 {
    uint64_t e;
