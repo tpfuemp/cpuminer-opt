@@ -147,6 +147,23 @@ size_t api_metrics_render(const api_metrics_input *in, char *buf, size_t buflen)
 	family(&s, "miner_blocks_solved_total", "counter", "Blocks solved since process start.");
 	emit(&s, "miner_blocks_solved_total %llu\n", (unsigned long long) in->blocks_solved);
 
+	if (in->dual_algo) {
+		esc(in->dual_algo, l1, sizeof(l1));
+		family(&s, "miner_dual_active", "gauge", "Whether the second algo is currently hashing.");
+		emit(&s, "miner_dual_active{algo=\"%s\"} %d\n", l1, in->dual_active ? 1 : 0);
+		family(&s, "miner_dual_hashrate_hashes_per_second", "gauge", "Hashrate of the second algo.");
+		num(v, sizeof(v), in->dual_hashrate_hs);
+		emit(&s, "miner_dual_hashrate_hashes_per_second{algo=\"%s\"} %s\n", l1, v);
+		family(&s, "miner_dual_shares_total", "counter",
+			"Shares of the second algo by outcome since process start.");
+		emit(&s, "miner_dual_shares_total{result=\"accepted\"} %llu\n",
+			(unsigned long long) in->dual_accepted);
+		emit(&s, "miner_dual_shares_total{result=\"rejected\"} %llu\n",
+			(unsigned long long) in->dual_rejected);
+		emit(&s, "miner_dual_shares_total{result=\"stale\"} %llu\n",
+			(unsigned long long) in->dual_stale);
+	}
+
 	/* --- per device ---------------------------------------------------- */
 
 	if (in->ndevices > 0) {

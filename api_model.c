@@ -523,6 +523,7 @@ json_t *api_build_summary_json( const struct api_summary_snapshot *s )
    /* Time spent waiting for work is not tracked here. */
    json_object_set_new( pools, "wait_time_s", json_null() );
    json_object_set_new( o, "pools", pools );
+   json_object_set_new( o, "dual", json_null() );   /* ccminer only */
 
    return o;
 }

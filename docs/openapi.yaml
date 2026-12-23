@@ -588,7 +588,8 @@ paths:
 
         Legal bodies: `algo`+`pool` (+/- `params`, `run`); `pool` alone to
         re-target the same algorithm; `params` alone to retune; `run` alone as a
-        synonym for start/pause.
+        synonym for start/pause; `dual` alone to change only the second algo,
+        which does not interrupt the first.
       requestBody:
         required: true
         content:
@@ -850,6 +851,31 @@ components:
             count:       { type: integer }
             active:      { type: integer }
             wait_time_s: { type: [integer, "null"] }
+        dual:
+          oneOf: [{ $ref: '#/components/schemas/Dual' }, { type: "null" }]
+
+    Dual:
+      type: object
+      description: |
+        The second algo of a dual run, null when none is configured. Every other
+        field of the API describes the first algo only.
+      properties:
+        algo:            { type: string }
+        state:           { type: string, enum: [running, waiting, suspended] }
+        reason:          { type: [string, "null"], description: Why it is not running. }
+        intensity:       { type: integer, minimum: 1, maximum: 100 }
+        hashrate_hs:     { type: number }
+        shares:
+          type: object
+          properties:
+            accepted: { type: integer }
+            rejected: { type: integer }
+            stale:    { type: integer }
+        hw_errors:       { type: integer }
+        pool_url:        { type: [string, "null"] }
+        pool_connected:  { type: boolean }
+        pool_difficulty: { type: [number, "null"] }
+        best_share:      { type: [number, "null"] }
 
     Thread:
       type: object
@@ -1002,6 +1028,10 @@ components:
       required: [name, params]
       properties:
         name: { type: string }
+        dual:
+          type: [string, "null"]
+          enum: [primary, secondary, null]
+          description: Role the algo can take in dual mining. A primary also depends on the GPU.
         params:
           type: array
           items: { $ref: '#/components/schemas/AlgoParam' }
@@ -1079,6 +1109,8 @@ components:
           type: boolean
           description: false while the anti-flap interval is unexpired -- check it to avoid a 429.
         last_error:        { type: [string, "null"] }
+        dual:
+          oneOf: [{ $ref: '#/components/schemas/Dual' }, { type: "null" }]
 
     ProfileRequest:
       type: object
@@ -1097,6 +1129,21 @@ components:
             user: { type: string }
             pass: { type: string }
         run:     { type: boolean }
+        dual:
+          type: [object, "null"]
+          description: |
+            The second algo. null turns it off, absent keeps it. `algo` and
+            `pool` go together; `intensity` alone retunes the current one.
+          properties:
+            algo: { type: string }
+            pool:
+              type: object
+              required: [url, user]
+              properties:
+                url:  { type: string }
+                user: { type: string }
+                pass: { type: string }
+            intensity: { type: integer, minimum: 1, maximum: 100 }
         wait_ms: { type: integer, minimum: 0 }
       dependentRequired:
         algo: [pool]

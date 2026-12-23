@@ -71,6 +71,12 @@ typedef struct {
 	uint64_t shares_accepted, shares_rejected, shares_stale;
 	uint64_t blocks_solved;
 
+	/* Second algo of a dual run; NULL omits its families. */
+	const char *dual_algo;
+	bool dual_active;
+	double dual_hashrate_hs;
+	uint64_t dual_accepted, dual_rejected, dual_stale;
+
 	api_metrics_device devices[API_METRICS_MAX_DEVICES];
 	int ndevices;
 	api_metrics_pool pools[API_METRICS_MAX_POOLS];

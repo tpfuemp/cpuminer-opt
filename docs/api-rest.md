@@ -252,8 +252,12 @@ Query parameters: `/threads?id=N`, `/history?thread=N&limit=50` (capped at 50) ,
     "shares": { "accepted": 5, "rejected": 0, "stale": null, "solved": 0, "accepted_per_min": 7.5 },
     "difficulty": { "pool": 1.0, "network": 372.6308775514737, "best_share": 8.176620023103917 },
     "network": { "hashrate_hs": null },
-    "pools": { "count": 1, "active": 0, "wait_time_s": 1 } } }
+    "pools": { "count": 1, "active": 0, "wait_time_s": 1 },
+    "dual": null } }
 ```
+
+`dual` describes the second algo of a dual run (section 7.7) and is `null` without one. Every other
+field, here and in all other endpoints, describes the first algo only.
 
 `hashrate_avg_hs` is `null` because this build does not track a rolling average yet, and
 `shares.stale` is `null` because stale counts are per pool -- see `/pools`. Both are the `null`
@@ -392,7 +396,7 @@ parameters each one accepts:
 
 ```json
 { "algos": [
-  { "name": "x16r", "params": [] },
+  { "name": "x16r", "dual": null, "params": [] },
   { "name": "yescrypt", "params": [
       { "name": "n",   "type": "int",    "tier": "fast" },
       { "name": "r",   "type": "int",    "tier": "fast" },
@@ -478,7 +482,7 @@ Read privilege -- a manager is expected to poll this.
     "threads_total": 3, "threads_parked": 0,
     "switch_count": 7, "last_switch_age_s": 118,
     "min_interval_s": 15, "ready_for_switch": true,
-    "last_error": null } }
+    "last_error": null, "dual": null } }
 ```
 
 `epoch` increments once per accepted mutation and is the reliable way to tell "my change took
@@ -522,7 +526,7 @@ structural rather than merely validated.
 
 Legal bodies: `algo`+`pool` (+/- `params`, `run`) for a full switch; `pool` alone to re-target the
 same algorithm; `params` alone to retune the current algorithm; `run` alone as a synonym for
-`start`/`pause`.
+`start`/`pause`; `dual` alone to change only the second algo (section 7.7).
 
 ### 7.5 Memory-hungry algorithms are refused, not attempted
 
@@ -573,6 +577,36 @@ pool agrees with your algorithm choice.
 `wait_ms`, the response is `202 Accepted` with the current state; poll `/control/state` until
 `epoch` advances (success) or `last_error` is populated (failure, previous configuration still
 running). Setting `wait_ms: 0` always takes this path.
+
+### 7.7 Dual mining: the `dual` object (`gpu`, ccminer only)
+
+`/control/profile` accepts a `dual` key for the second algo:
+
+```json
+{ "dual": { "algo": "sha512256d",
+            "pool": { "url": "stratum+tcp://host:port", "user": "wallet", "pass": "x" },
+            "intensity": 100 } }
+```
+
+- `null` turns the second algo off, an absent key keeps it, `{"intensity": N}` alone retunes it.
+- `algo` and `pool` go together, for the same reason as on the first algo.
+- Sent alone it is applied at once and **the first algo is not interrupted**. In a combined request it is
+  applied last, so a rolled back request leaves the second algo as it was.
+- A pair this rig cannot run is a `400`. `/algos` lists each algo's role in `dual`; a `primary` can also
+  depend on the GPU generation.
+- **A switch without a `dual` key to an algo that cannot be paired succeeds.** The second algo is then
+  `suspended` and resumes by itself when a later switch brings back one that can.
+
+The same object is reported in `/summary` and `/control/state`:
+
+```json
+{ "algo": "sha512256d", "state": "running", "reason": null, "intensity": 100, "hashrate_hs": 199000000.0,
+  "shares": { "accepted": 12, "rejected": 0, "stale": 0 }, "hw_errors": 0,
+  "pool_url": "stratum+tcp://host:port", "pool_connected": true, "pool_difficulty": 0.5, "best_share": 31.2 }
+```
+
+`state` is `running`, `waiting` (no job yet, or mining is paused) or `suspended`; `reason` says why. The
+counters restart when `dual` is changed, not when the first algo is.
 
 ## 8. Field dictionary
 
@@ -752,6 +786,9 @@ that from the scrape.
 | `miner_device_power_watts` | gauge | `device` | W |
 | `miner_device_fan_percent` | gauge | `device` | % |
 | `miner_device_hw_errors_total` | counter | `device` | errors |
+| `miner_dual_active` | gauge 0/1 | `algo` | -- (the `miner_dual_*` families exist only with a second algo) |
+| `miner_dual_hashrate_hashes_per_second` | gauge | `algo` | H/s |
+| `miner_dual_shares_total` | counter | `result="accepted\|rejected\|stale"` | shares |
 | `miner_device_batches_total` | counter | `device` | batches |
 | `miner_device_batches_late_total` | counter | `device` | batches |
 | `miner_host_disagreements_total` | counter | `reason="below_target\|wrong_digest"` | candidates |
@@ -850,3 +887,4 @@ unavailable values are `null` instead of `0` or an empty string.
 | 1.0 (unreleased) | **Correction, section 11.** `miner_network_difficulty` and `miner_pool_difficulty` were published as `0` by every implementation when the miner had no value for them, contradicting this section's own *"absent rather than zero"* rule -- the shared renderer's input carried no way to say "unset" for these two. Both are now header-only until a value exists. A dashboard that read `0` as a real difficulty during a benchmark run, or in the seconds before a pool's first job, now sees no sample instead. |
 | 1.0 (unreleased) | **The retained dataset becomes observable.** Section 7.1's allowance for holding an epoch-scoped dataset across a `pause` could only be inferred from the process's own footprint: `devices[].gpu.mem_bytes` is the card's total, a constant of the hardware, and was never able to carry it. Sections 6.3 and 8 gain **`devices[].vulkan.shared_table_bytes`** -- the table that device is holding right now, `null` when it holds none and never `0`, because a table of no size is not a state this reports. A manager weighing `pause` against `stop` can now read what a `pause` would keep rather than deduce it. Additive, and inside the Vulkan-only sub-object, so no other implementation owes code for it. |
 | 1.0 (unreleased) | **The retry delay becomes a field.** Section 4 tells clients to branch on `code` and never on the prose in `message`, yet a `429`'s only statement of when to come back *was* that prose -- so the one thing a throttled manager needs was reachable only by the route this contract forbids. The error object gains **`retry_after_s`**, on `429` and no other status: whole seconds, rounded **up**, always `>= 1`, so a caller that waits it out is not refused a second time. `ready_for_switch` (section 7.2) answers *whether* before a call; this answers *when* after one, without a second round trip. Unlike the row above, this is not implementation-local -- every implementation that throttles owes the field. |
+| 1.0 (unreleased) | New section 7.7: dual mining on ccminer. `dual` in `/control/profile`, `/control/state`, `/summary` and `/algos`, and the `miner_dual_*` metric families. The binary `summary` record gains `DALGO`, `DSTATE`, `DKHS`, `DACC` and `DREJ` only while a second algo is configured. |

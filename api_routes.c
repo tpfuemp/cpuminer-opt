@@ -376,6 +376,7 @@ static int h_algos( const api_request *req, void *ctx, json_t **out,
       json_t *a = json_object();
       if ( !a ) continue;
       json_object_set_new( a, "name", json_string( algo_names[i] ) );
+      json_object_set_new( a, "dual", json_null() );
 
       /* Authoritative, and derived from what registration actually reads: a
        * client must not hardcode this (section 9). The fixed-parameter
@@ -722,6 +723,7 @@ static json_t *ctl_state_object( void )
    json_object_set_new( o, "last_error",
                         st.last_error[0] ? json_string( st.last_error )
                                          : json_null() );
+   json_object_set_new( o, "dual", json_null() );   /* ccminer only */
    return o;
 }
 
@@ -814,6 +816,7 @@ static int h_control_profile( const api_request *req, void *ctx, json_t **out,
    json_t *jalgo = json_object_get( body, "algo" );
    json_t *jpool = json_object_get( body, "pool" );
    json_t *jrun  = json_object_get( body, "run" );
+   json_t *jdual = json_object_get( body, "dual" );
 
    if ( ( jalgo && !json_is_string( jalgo ) )
      || ( jpool && !json_is_object( jpool ) )
@@ -839,7 +842,15 @@ static int h_control_profile( const api_request *req, void *ctx, json_t **out,
       snprintf( e, n, "params must be an object" );
       return 400;
    }
-   if ( !jalgo && !jpool && !jrun && !jparams )
+   /* Refused, not ignored: a 200 would tell the client the second algo is
+    * running. null asks for what is already the case. */
+   if ( jdual && !json_is_null( jdual ) )
+   {
+      json_decref( body );
+      snprintf( e, n, "dual mining is not available on this miner" );
+      return 400;
+   }
+   if ( !jalgo && !jpool && !jrun && !jparams && !jdual )
    {
       json_decref( body );
       snprintf( e, n, "nothing to do: send algo+pool, pool, params, or run" );
@@ -880,6 +891,13 @@ static int h_control_profile( const api_request *req, void *ctx, json_t **out,
    {
       json_decref( body );
       return 400;
+   }
+
+   /* "dual": null alone changes nothing, so do not park the threads for it. */
+   if ( !jalgo && !jpool && !jrun && !jparams )
+   {
+      json_decref( body );
+      return ctl_reply( api_ctl_enabled() ? CTL_OK : CTL_DISABLED, out, e, n );
    }
 
    const char *url = NULL, *user = NULL, *pass = NULL;
