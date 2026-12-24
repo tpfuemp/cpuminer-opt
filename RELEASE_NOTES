@@ -73,6 +73,25 @@ If not what makes it happen or not happen?
 Change Log
 ----------
 
+v2026.12.2 (tpfuemp fork, based on v26.1)
+
+New algos:
+  fdcxhash       FearDC (FDCX). Needs 4.6 GiB of free memory. The dataset takes
+                 1.5 to 3 minutes to build; --data-file=FILE saves it for the
+                 next start.
+  randomx-scash  Satoshi Cash (SCASH), RandomX rx/scash
+  hoosat         Hoosat Network (HTN), through htn-stratum-bridge
+
+Faster:
+  hoohashv110    2.4x on Windows, 1.3x on Linux, 1.2x on aarch64
+  panthera       2.1x on x86-64, 2x on aarch64
+  RandomX        5-6% per Cortex-A76 core on aarch64
+  RandomX        --benchmark builds its dataset with all threads
+
+Fixes:
+  Interrupting the miner twice in a row could crash or hang it at exit.
+  Switching between RandomX variants over the REST API could fail.
+
 v2026.12.1 (tpfuemp fork, based on v26.1)
 
 hoohashv110 (PePePoW) consensus fix. In v2026.09 and v2026.12 the Linux
