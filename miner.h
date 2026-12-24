@@ -707,6 +707,7 @@ enum algos {
         ALGO_EQUIHASH125,    /* 125/4 — Flux / ZelCash             */
         ALGO_EQUIHASH144,    /* 144/5 — Bitcoin Gold (BTG)         */
         ALGO_EQUIHASH192,    /* 192/7 — ZeroClassic                */
+        ALGO_FDCXHASH,       /* FearDC (FDCX)                      */
         ALGO_FLEX,           /* Kylacoin / Lyncoin                 */
         ALGO_GHOSTRIDER,
         ALGO_GROESTL,
@@ -847,6 +848,7 @@ static const char* const algo_names[] = {
         "equihash125",
         "equihash144",
         "equihash192",
+        "fdcxhash",
         "flex",
         "ghostrider",
         "groestl",
@@ -1057,6 +1059,7 @@ Options:\n\
                           equihash192   ZeroClassic (192/7, ~3 GB)\n\
                           equihash125   Flux/ZelCash (125/4, ~4 GB)\n\
                             Aliases: flux, zelcash, zel\n\
+                          fdcxhash      FearDC (FDCX), 4.8 GB dataset; --data-file saves it\n\
                           flex          Kylacoin\n\
                           ghostrider    Raptoreum (RTM)\n\
                           groestl       Groestl coin\n\
@@ -1221,7 +1224,7 @@ Options:\n\
       --max-rate=N[KMG] only mine if net hashrate is less than specified value\n\
       --max-diff=N      only mine if net difficulty is less than specified value\n\
   -c, --config=FILE     load a JSON-format configuration file\n\
-      --data-file=FILE  path and name of data file\n\
+      --data-file=FILE  path and name of data file (verthash, fdcxhash)\n\
       --verify          enable additional time consuming start up tests\n\
       --stratum-keepalive  prevent disconnects when difficulty is too high\n\
   -V, --version         display version and CPU information and exit\n\

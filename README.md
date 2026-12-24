@@ -82,6 +82,7 @@ Supported Algorithms
                           equihash125   Equihash 125/4 (Flux, ZelCash)
                           equihash144   Equihash 144/5 (Bitcoin Gold)
                           equihash192   Equihash 192/7 (ZeroClassic)
+                          fdcxhash      FearDC (FDCX), 4.8 GB dataset; --data-file saves it
                           flex          Kylacoin
                           ghostrider    Raptoreum (RTM)
                           groestl       Groestl coin

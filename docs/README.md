@@ -94,6 +94,7 @@ Per-algorithm documentation lives in [`algorithms/`](algorithms/):
 - [Argon2d family](algorithms/argon2d.md) — Credits, Dynamic, Unitus
 - [Balloon](algorithms/balloon.md) — Mateable (MTBC)
 - [bc3hash](algorithms/bc3hash.md) — Bitcoin III (BC3), from block 64360
+- [fdcxhash](algorithms/fdcxhash.md) — FearDC (FDCX), 4.8 GB dataset
 - [Lyra2 family](algorithms/lyra2.md) — Vertcoin, Monacoin, Zcoin/Firo, Garlicoin
 - [X-chains (x11–x17 and relatives)](algorithms/x-chains.md) — Dash and many others
 - [SkyDoge](algorithms/skydoge.md) — SkyDoge

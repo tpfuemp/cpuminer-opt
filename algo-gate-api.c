@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include "algo-gate-api.h"
 #include "algo-registrations.h"
+#include "algo/fdcxhash/fdcxhash-gate.h"
 
 // Define null and standard functions.
 //
@@ -304,6 +305,9 @@ bool register_algo_gate( int algo, algo_gate_t *gate )
 
   init_algo_gate( gate );
 
+  /* First, so that the next algo finds the 4.5 GiB free. */
+  if ( algo != ALGO_FDCXHASH ) fdcx_dataset_release();
+
   switch ( algo )
   {
     case ALGO_ALLIUM:       rc = register_allium_algo        ( gate ); break;
@@ -331,6 +335,7 @@ case ALGO_ARGON2ID1024: rc = register_argon2id1024_algo  ( gate ); break;
     case ALGO_EQUIHASH125:  rc = register_equihash125_algo   ( gate ); break;
     case ALGO_EQUIHASH144:  rc = register_equihash144_algo   ( gate ); break;
     case ALGO_EQUIHASH192:  rc = register_equihash192_algo   ( gate ); break;
+    case ALGO_FDCXHASH:     rc = register_fdcxhash_algo      ( gate ); break;
     case ALGO_FLEX:         rc = register_flex_algo          ( gate ); break;
     case ALGO_GHOSTRIDER:   rc = register_gr_algo            ( gate ); break;
     case ALGO_GROESTL:      rc = register_groestl_algo       ( gate ); break;

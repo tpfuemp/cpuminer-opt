@@ -434,6 +434,12 @@ void rx_vm_release_dataset( void )
    pthread_rwlock_unlock( &rx_lock );
 }
 
+uint64_t rx_vm_dataset_bytes( void )
+{
+   return rx_dataset ? (uint64_t)rx_core->dataset_item_count()
+                       * RANDOMX_DATASET_ITEM_SIZE : 0;
+}
+
 uint64_t rx_current_epoch( void )
 {
    uint64_t e;

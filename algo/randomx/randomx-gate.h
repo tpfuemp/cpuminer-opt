@@ -56,6 +56,8 @@ bool rx_seed_is_current( const unsigned char *seed );
 /* Drop cache and dataset. Call before changing rx_core or the argon salt: both
  * belong to the core and salt that built them. */
 void rx_vm_release_dataset( void );
+/* Memory that call would give back. */
+uint64_t rx_vm_dataset_bytes( void );
 
 bool rx_vm_pool_init( int nthreads );
 void rx_vm_free( int thr_id );

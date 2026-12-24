@@ -410,6 +410,9 @@ cpuminer_SOURCES = \
   algo/echo/echo-hash-4way.c \
   algo/echo/aes_ni/hash.c\
   algo/gost/sph_gost.c \
+  algo/fdcxhash/fdcxhash.c \
+  algo/fdcxhash/fdcxhash-dataset.c \
+  algo/fdcxhash/fdcxhash-gate.c \
   algo/flex/flex-gate.c \
   algo/flex/cryptonote/cryptonight_dark.c \
   algo/flex/cryptonote/cryptonight_dark_lite.c \

@@ -963,7 +963,7 @@ bool hoohashv110_self_test( void )
 // scanhash
 //
 // CONSENSUS byte order — VERIFIED against a real PePePoW block (height ~0x4734dd,
-// 2026-06-28; see scratchpad/verify_block.c + fulltest_harness.c):
+// 2026-06-28):
 //   * Input:  be32enc the 19 header words + nonce. Combined with the standard
 //     stratum work-builder (std_build_block_header), this reconstructs the
 //     daemon's raw 80-byte serialization byte-for-byte (e.g. version word

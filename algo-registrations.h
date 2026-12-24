@@ -39,6 +39,7 @@ bool register_equihash96_algo( algo_gate_t *gate );
 bool register_equihash125_algo( algo_gate_t *gate );
 bool register_equihash144_algo( algo_gate_t *gate );
 bool register_equihash192_algo( algo_gate_t *gate );
+bool register_fdcxhash_algo( algo_gate_t *gate );
 bool register_flex_algo( algo_gate_t *gate );
 bool register_gr_algo( algo_gate_t *gate );
 bool register_groestl_algo( algo_gate_t *gate );

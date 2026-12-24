@@ -57,6 +57,9 @@ bool rx_algo_needs_seed( int algo )
    return false;
 }
 
+void rx_vm_release_dataset( void ) {}
+uint64_t rx_vm_dataset_bytes( void ) { return 0; }
+
 bool rx_variant_select_plain( int algo )
 {
    (void)algo;
