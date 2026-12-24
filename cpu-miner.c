@@ -539,8 +539,15 @@ void get_currentalgo(char* buf, int sz)
 	snprintf(buf, sz, "%s", algo_names[opt_algo]);
 }
 
+/* exit() must not be entered twice, and a handler must not wait for a log lock
+ * its own thread holds. Whoever comes second leaves with _exit(). */
+static int exit_started = 0;
+static int exit_signalled = 0;
+
 void proper_exit(int reason)
 {
+   if ( __atomic_exchange_n( &exit_started, 1, __ATOMIC_SEQ_CST ) )
+      _exit( reason );
    if (opt_debug) applog(LOG_INFO,"Program exit");
 #ifdef WIN32
 	if (opt_background) {
@@ -4320,6 +4327,14 @@ static void parse_cmdline(int argc, char *argv[])
    }
 }
 
+/* Call before logging: a repeated signal ends the process here. */
+static void exit_signal_once(void)
+{
+   if ( __atomic_exchange_n( &exit_signalled, 1, __ATOMIC_SEQ_CST )
+        || __atomic_load_n( &exit_started, __ATOMIC_SEQ_CST ) )
+      _exit( 0 );
+}
+
 #ifndef WIN32
 static void signal_handler(int sig)
 {
@@ -4328,10 +4343,12 @@ static void signal_handler(int sig)
 		applog(LOG_INFO, "SIGHUP received");
 		break;
 	case SIGINT:
+		exit_signal_once();
 		applog(LOG_INFO, "SIGINT received, exiting");
 		proper_exit(0);
 		break;
 	case SIGTERM:
+		exit_signal_once();
 		applog(LOG_INFO, "SIGTERM received, exiting");
 		proper_exit(0);
 		break;
@@ -4342,10 +4359,12 @@ BOOL WINAPI ConsoleHandler(DWORD dwType)
 {
 	switch (dwType) {
 	case CTRL_C_EVENT:
+		exit_signal_once();
 		applog(LOG_INFO, "CTRL_C_EVENT received, exiting");
 		proper_exit(0);
 		break;
 	case CTRL_BREAK_EVENT:
+		exit_signal_once();
 		applog(LOG_INFO, "CTRL_BREAK_EVENT received, exiting");
 		proper_exit(0);
 		break;

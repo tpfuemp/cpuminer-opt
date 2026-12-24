@@ -312,7 +312,8 @@ endif
 
 # Known-answer tests for the vendored core. `make check` runs light mode;
 # `./randomx-kat --full` adds the fast-mode path, the only thing that exercises
-# randomx_init_dataset(). --bench and --sweep are measurement modes.
+# randomx_init_dataset(). Both also run every core against its own interpreter.
+# --bench and --sweep are measurement modes, for any core (--algo).
 #
 # randomx-kat.c holds the vectors and is also compiled into cpuminer so the algo
 # gate can run a quick subset at startup; only main() lives in -main.c, so the
@@ -321,10 +322,27 @@ endif
 # dummy.cpp forces the C++ linker, as in cpuminer_SOURCES.
 check_PROGRAMS = randomx-kat
 TESTS = randomx-kat
+# The files after randomx-core.c are what panthera's seed hook needs.
 randomx_kat_SOURCES = algo/randomx/randomx-kat-main.c \
-  algo/randomx/randomx-kat.c dummy.cpp
-randomx_kat_CPPFLAGS = $(RANDOMX_INCLUDES)
+  algo/randomx/randomx-kat.c dummy.cpp \
+  algo/randomx/randomx-bench.c \
+  algo/randomx/randomx-core.c \
+  algo/randomx/panthera-seed.c \
+  algo/yespower/yespower-opt.c \
+  algo/yespower/yespower-ref.c \
+  algo/k12/KangarooTwelve.c \
+  algo/k12/KeccakP-1600-reference.c \
+  algo/k12/KeccakSpongeWidth1600.c \
+  algo/sha/hmac-sha256-hash.c \
+  algo/sha/sha256-hash.c \
+  algo/sha/sph_sha2.c \
+  simd-utils/simd-constants.c
+randomx_kat_CPPFLAGS = @LIBCURL_CPPFLAGS@ $(RANDOMX_INCLUDES) \
+  $(RANDOMX_VARIANT_DEFINES)
 randomx_kat_CFLAGS = $(disable_flags)
+if ARCH_ARM64
+randomx_kat_CFLAGS += -flax-vector-conversions
+endif
 randomx_kat_LDADD = $(RANDOMX_LIBS) $(EXTRA_LIBS) @PTHREAD_LIBS@
 endif
 # ^ HAVE_RANDOMX

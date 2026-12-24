@@ -358,6 +358,49 @@ void hashAndFillAes1Rx4(void *scratchpad, size_t scratchpadSize, void *hash, voi
 	const char* prefetchPtr = ((const char*)scratchpad) + PREFETCH_DISTANCE;
 	scratchpadEnd -= PREFETCH_DISTANCE;
 
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+	// cpuminer: AESE/AESD xor the key first, so the pending input goes in as the next round's key
+	if (!softAes) {
+		rx_vec_i128 in0 = vdupq_n_u8(0), in1 = in0, in2 = in0, in3 = in0;
+
+		for (int i = 0; i < 2; ++i) {
+			while (scratchpadPtr < scratchpadEnd) {
+				hash_state0 = vaesmcq_u8(vaeseq_u8(hash_state0, in0));
+				hash_state1 = vaesimcq_u8(vaesdq_u8(hash_state1, in1));
+				hash_state2 = vaesmcq_u8(vaeseq_u8(hash_state2, in2));
+				hash_state3 = vaesimcq_u8(vaesdq_u8(hash_state3, in3));
+
+				in0 = rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 0);
+				in1 = rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 1);
+				in2 = rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 2);
+				in3 = rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 3);
+
+				fill_state0 = aesdec<softAes>(fill_state0, key0);
+				fill_state1 = aesenc<softAes>(fill_state1, key1);
+				fill_state2 = aesdec<softAes>(fill_state2, key2);
+				fill_state3 = aesenc<softAes>(fill_state3, key3);
+
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 0, fill_state0);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 1, fill_state1);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 2, fill_state2);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 3, fill_state3);
+
+				rx_prefetch_t0(prefetchPtr);
+
+				scratchpadPtr += 64;
+				prefetchPtr += 64;
+			}
+			prefetchPtr = (const char*) scratchpad;
+			scratchpadEnd += PREFETCH_DISTANCE;
+		}
+
+		hash_state0 = veorq_u8(hash_state0, in0);
+		hash_state1 = veorq_u8(hash_state1, in1);
+		hash_state2 = veorq_u8(hash_state2, in2);
+		hash_state3 = veorq_u8(hash_state3, in3);
+	}
+	else
+#endif
 	for (int i = 0; i < 2; ++i) {
 		//process 64 bytes at a time in 4 lanes
 		while (scratchpadPtr < scratchpadEnd) {

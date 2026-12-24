@@ -1047,6 +1047,13 @@ static void smix(uint8_t *B, size_t r, uint32_t N,
 #include "yespower-opt.c"
 #undef smix
 
+/* thrid < 0: the caller has no miner thread to poll for and needs the digest
+ * in any case (panthera's seed hook, tests). */
+static inline int yespower_aborted( int thrid )
+{
+   return thrid >= 0 && work_restart[thrid].restart;
+}
+
 /**
  * yespower(local, src, srclen, params, dst):
  * Compute yespower(src[0 .. srclen - 1], N, r), to be checked for "< target".
@@ -1125,17 +1132,17 @@ int yespower(yespower_local_t *local,
    {
       PBKDF2_SHA256( sha256, sizeof(sha256), src, srclen, 1, B, B_size );
 
-      if ( work_restart[thrid].restart ) return 0;
+      if ( yespower_aborted( thrid ) ) return 0;
    
       memcpy( sha256, B, sizeof(sha256) );
       smix( B, r, N, V, XY, &ctx );
 
-      if ( work_restart[thrid].restart ) return 0;
+      if ( yespower_aborted( thrid ) ) return 0;
 
       PBKDF2_SHA256( sha256, sizeof(sha256), B, B_size, 1, (uint8_t *)dst,
                      sizeof(*dst) );
 
-      if ( work_restart[thrid].restart ) return 0;
+      if ( yespower_aborted( thrid ) ) return 0;
 
       /* CONSENSUS. Do not "fix" this into `if (pers) { ... }`. With
        * pers == NULL, src/srclen are still the 80-byte header, so this
@@ -1168,11 +1175,11 @@ int yespower(yespower_local_t *local,
       PBKDF2_SHA256( sha256, sizeof(sha256), src, srclen, 1, B, 128 );
       memcpy( sha256, B, sizeof(sha256) );
 
-      if ( work_restart[thrid].restart ) return 0;
+      if ( yespower_aborted( thrid ) ) return 0;
 
       smix_1_0( B, r, N, V, XY, &ctx );
 
-      if ( work_restart[thrid].restart ) return 0;
+      if ( yespower_aborted( thrid ) ) return 0;
 
       HMAC_SHA256_Buf( B + B_size - 64, 64, sha256, sizeof(sha256),
                        (uint8_t *)dst );

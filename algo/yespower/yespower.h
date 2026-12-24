@@ -126,8 +126,9 @@ extern int yespower_b2b(yespower_local_t *local,
  * yespower_tls(src, srclen, params, dst):
  * Compute yespower(src[0 .. srclen - 1], N, r), to be checked for "< target".
  * The memory allocation is maintained internally using thread-local storage.
+ * thr_id < 0 disables polling for new work, so the digest is always computed.
  *
- * Return 0 on success; or -1 on error.
+ * Return 1 on success, 0 if new work interrupted it; or -1 on error.
  *
  * MT-safe as long as dst is local to the thread.
  */

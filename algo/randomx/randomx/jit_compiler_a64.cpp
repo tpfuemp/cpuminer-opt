@@ -49,11 +49,12 @@ constexpr uint32_t MOVN        = 0x92800000;
 constexpr uint32_t MOVK        = 0xF2800000;
 constexpr uint32_t ADD_IMM_LO  = 0x91000000;
 constexpr uint32_t ADD_IMM_HI  = 0x91400000;
+constexpr uint32_t SUB_IMM_LO  = 0xD1000000;
 constexpr uint32_t LDR_LITERAL = 0x58000000;
 constexpr uint32_t ROR         = 0x9AC02C00;
 constexpr uint32_t ROR_IMM     = 0x93C00000;
 constexpr uint32_t MOV_REG     = 0xAA0003E0;
-constexpr uint32_t MOV_VREG_EL = 0x6E080400;
+constexpr uint32_t EXT_8       = 0x6E004000;
 constexpr uint32_t FADD        = 0x4E60D400;
 constexpr uint32_t FSUB        = 0x4EE0D400;
 constexpr uint32_t FEOR        = 0x6E201C00;
@@ -156,6 +157,7 @@ void JitCompilerA64::generateProgram(Program& program, ProgramConfiguration& con
 	// Jump back to the main loop
 	const uint32_t offset = (((uint8_t*)randomx_program_aarch64_vm_instructions_end) - ((uint8_t*)randomx_program_aarch64)) - codePos;
 	emit32(ARMV8A::B | (offset / 4), code, codePos);
+	const uint32_t instructionsEnd = codePos;
 
 	// and w20, w20, CacheLineAlignMask
 	codePos = (((uint8_t*)randomx_program_aarch64_cacheline_align_mask1) - ((uint8_t*)randomx_program_aarch64));
@@ -211,7 +213,11 @@ void JitCompilerA64::generateProgram(Program& program, ProgramConfiguration& con
 	}
 
 #ifdef __GNUC__
-	__builtin___clear_cache(reinterpret_cast<char*>(code + MainLoopBegin), reinterpret_cast<char*>(code + codePos));
+	// cpuminer: skip the unused part of the instruction buffer. Each flushed line is broadcast to all cores.
+	__builtin___clear_cache(reinterpret_cast<char*>(code + MainLoopBegin), reinterpret_cast<char*>(code + instructionsEnd));
+	__builtin___clear_cache(
+		reinterpret_cast<char*>(code) + (((uint8_t*)randomx_program_aarch64_vm_instructions_end) - ((uint8_t*)randomx_program_aarch64)),
+		reinterpret_cast<char*>(code + codePos));
 #endif
 }
 
@@ -522,6 +528,21 @@ void JitCompilerA64::emitAddImmediate(uint32_t dst, uint32_t src, uint32_t imm, 
 	codePos = k;
 }
 
+// cpuminer: dst = src + imm for an address that is masked to "size" bytes next.
+// An offset just below size becomes one sub instead of two adds.
+void JitCompilerA64::emitAddWrapped(uint32_t dst, uint32_t src, uint32_t imm, uint32_t size, uint8_t* code, uint32_t& codePos)
+{
+	const uint32_t neg = size - imm;
+
+	if (neg < (1 << 12))
+	{
+		emit32(ARMV8A::SUB_IMM_LO | dst | (src << 5) | (neg << 10), code, codePos);
+		return;
+	}
+
+	emitAddImmediate(dst, src, imm, code, codePos);
+}
+
 template<uint32_t tmp_reg>
 void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos)
 {
@@ -531,8 +552,8 @@ void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr,
 
 	if (src != dst)
 	{
-		imm &= instr.getModMem() ? (RANDOMX_SCRATCHPAD_L1 - 1) : (RANDOMX_SCRATCHPAD_L2 - 1);
-		emitAddImmediate(tmp_reg, src, imm, code, k);
+		const uint32_t size = instr.getModMem() ? RANDOMX_SCRATCHPAD_L1 : RANDOMX_SCRATCHPAD_L2;
+		emitAddWrapped(tmp_reg, src, imm & (size - 1), size, code, k);
 
 		constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
 		constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
@@ -563,8 +584,8 @@ void JitCompilerA64::emitMemLoadFP(uint32_t src, Instruction& instr, uint8_t* co
 	uint32_t imm = instr.getImm32();
 	constexpr uint32_t tmp_reg = 19;
 
-	imm &= instr.getModMem() ? (RANDOMX_SCRATCHPAD_L1 - 1) : (RANDOMX_SCRATCHPAD_L2 - 1);
-	emitAddImmediate(tmp_reg, src, imm, code, k);
+	const uint32_t size = instr.getModMem() ? RANDOMX_SCRATCHPAD_L1 : RANDOMX_SCRATCHPAD_L2;
+	emitAddWrapped(tmp_reg, src, imm & (size - 1), size, code, k);
 
 	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
 	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
@@ -572,17 +593,12 @@ void JitCompilerA64::emitMemLoadFP(uint32_t src, Instruction& instr, uint8_t* co
 
 	emit32(instr.getModMem() ? andInstrL1 : andInstrL2, code, k);
 
-	// add tmp_reg, x2, tmp_reg
-	emit32(ARMV8A::ADD | tmp_reg | (2 << 5) | (tmp_reg << 16), code, k);
+	// cpuminer: load and widen in the vector unit instead of ldpsw + 2x ins
+	// ldr tmp_reg_fp.d, [x2, tmp_reg]
+	emit32(0xFC606800 | tmp_reg_fp | (2 << 5) | (tmp_reg << 16), code, k);
 
-	// ldpsw tmp_reg, tmp_reg + 1, [tmp_reg]
-	emit32(0x69400000 | tmp_reg | (tmp_reg << 5) | ((tmp_reg + 1) << 10), code, k);
-
-	// ins tmp_reg_fp.d[0], tmp_reg
-	emit32(0x4E081C00 | tmp_reg_fp | (tmp_reg << 5), code, k);
-
-	// ins tmp_reg_fp.d[1], tmp_reg + 1
-	emit32(0x4E181C00 | tmp_reg_fp | ((tmp_reg + 1) << 5), code, k);
+	// sxtl tmp_reg_fp.2d, tmp_reg_fp.2s
+	emit32(0x0F20A400 | tmp_reg_fp | (tmp_reg_fp << 5), code, k);
 
 	// scvtf tmp_reg_fp.2d, tmp_reg_fp.2d
 	emit32(0x4E61D800 | tmp_reg_fp | (tmp_reg_fp << 5), code, k);
@@ -928,13 +944,9 @@ void JitCompilerA64::h_FSWAP_R(Instruction& instr, uint32_t& codePos)
 
 	const uint32_t dst = instr.dst + 16;
 
-	constexpr uint32_t tmp_reg_fp = 28;
-	constexpr uint32_t src_index1 = 1 << 14;
-	constexpr uint32_t dst_index1 = 1 << 20;
-
-	emit32(ARMV8A::MOV_VREG_EL | tmp_reg_fp | (dst << 5) | src_index1, code, k);
-	emit32(ARMV8A::MOV_VREG_EL | dst | (dst << 5) | dst_index1, code, k);
-	emit32(ARMV8A::MOV_VREG_EL | dst | (tmp_reg_fp << 5), code, k);
+	// cpuminer: one instruction instead of three dependent element moves
+	// ext dst.16b, dst.16b, dst.16b, 8
+	emit32(ARMV8A::EXT_8 | dst | (dst << 5) | (dst << 16), code, k);
 
 	codePos = k;
 }
@@ -1094,12 +1106,11 @@ void JitCompilerA64::h_ISTORE(Instruction& instr, uint32_t& codePos)
 
 	uint32_t imm = instr.getImm32();
 
+	uint32_t size = RANDOMX_SCRATCHPAD_L3;
 	if (instr.getModCond() < StoreL3Condition)
-		imm &= instr.getModMem() ? (RANDOMX_SCRATCHPAD_L1 - 1) : (RANDOMX_SCRATCHPAD_L2 - 1);
-	else
-		imm &= RANDOMX_SCRATCHPAD_L3 - 1;
+		size = instr.getModMem() ? RANDOMX_SCRATCHPAD_L1 : RANDOMX_SCRATCHPAD_L2;
 
-	emitAddImmediate(tmp_reg, dst, imm, code, k);
+	emitAddWrapped(tmp_reg, dst, imm & (size - 1), size, code, k);
 
 	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
 	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);

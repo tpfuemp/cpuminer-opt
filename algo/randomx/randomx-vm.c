@@ -16,10 +16,17 @@
  * running. The job's next_seed_hash is the hook for pre-warming later.
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* sched_setaffinity */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#if defined(__linux__)
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 #include "miner.h"
 #include "randomx-gate.h"
@@ -66,12 +73,32 @@ static volatile bool     rx_force_invalid;
 
 /* --dataset init threading. Uses the miner thread count, which is what the
  * user already tuned for this box. */
-struct ds_range { unsigned long start, count; };
+struct ds_build { unsigned long count, chunk, next; };
+
+/* Threads take chunks until none is left, so a slow core does not hold up the
+ * fast ones, and any number of threads completes the dataset. */
+static void ds_build_run( struct ds_build *b )
+{
+   unsigned long start;
+   while ( ( start = __atomic_fetch_add( &b->next, b->chunk,
+                                         __ATOMIC_RELAXED ) ) < b->count )
+   {
+      const unsigned long left = b->count - start;
+      rx_core->init_dataset( rx_dataset, rx_cache, start,
+                             left < b->chunk ? left : b->chunk );
+   }
+}
 
 static void *ds_init_thread( void *arg )
 {
-   struct ds_range *r = (struct ds_range*) arg;
-   rx_core->init_dataset( rx_dataset, rx_cache, r->start, r->count );
+#if defined(__linux__)
+   /* In benchmark mode miner thread 0 starts the build, and Linux threads
+    * inherit its one-cpu mask. Use the main thread's, which is never bound. */
+   cpu_set_t set;
+   if ( !sched_getaffinity( getpid(), sizeof set, &set ) )
+      sched_setaffinity( 0, sizeof set, &set );
+#endif
+   ds_build_run( (struct ds_build*) arg );
    return NULL;
 }
 
@@ -149,6 +176,15 @@ static void rx_advise_hugepages( size_t dataset_bytes, int nthreads )
    if ( !hp )
    {
       applog( LOG_INFO, "RandomX: no huge page support in this kernel" );
+      return;
+   }
+
+   /* Panthera's 63 MiB dataset hardly loads the TLB: huge and normal pages
+    * measured within 5% at 1 and 8 threads, x86 and ARM. */
+   if ( dataset_bytes < 256UL * 1024 * 1024 )
+   {
+      applog( LOG_INFO, "RandomX: huge pages are unavailable; they make little "
+                        "difference with this small a dataset" );
       return;
    }
 
@@ -263,6 +299,13 @@ static bool rx_alloc( void )
                                 "the SLOW cores -- check the 'CPU affinity' line "
                                 "above", nbig, ncpu - nbig, nthr,
                                 (unsigned long long)bigmask );
+         else if ( rx_core->scratchpad_size() >= 2048 * 1024 )
+            /* 4x A76 + 4x A55 with 2 MiB scratchpads: all eight 908 h/s, the
+             * fast cores alone 865. The smaller cores gain 8% and more. */
+            applog( LOG_INFO, "RandomX: %d fast + %d slow cores in use. The "
+                              "slow ones added only 5%% on an RK3588S; to save "
+                              "power try -t %d --cpu-affinity 0x%llx", nbig,
+                              ncpu - nbig, nbig, (unsigned long long)bigmask );
          else
             applog( LOG_INFO, "RandomX: %d fast + %d slow cores; using all of "
                               "them measured best", nbig, ncpu - nbig );
@@ -294,43 +337,23 @@ static bool rx_reseed( const unsigned char *seed )
 
    if ( rx_full_mode )
    {
-      unsigned long count = rx_core->dataset_item_count();
-      int nthr = opt_n_threads > 0 ? opt_n_threads : 1;
-      pthread_t *tids;
-      struct ds_range *ranges;
+      const int nthr = opt_n_threads > 0 ? opt_n_threads : 1;
+      struct ds_build b = { .count = rx_core->dataset_item_count() };
+      pthread_t *tids = (pthread_t*)calloc( nthr, sizeof *tids );
       int i, started = 0;
 
-      tids   = (pthread_t*)      calloc( nthr, sizeof *tids );
-      ranges = (struct ds_range*)calloc( nthr, sizeof *ranges );
-
-      if ( tids && ranges )
-      {
-         unsigned long per = count / nthr;
-         for ( i = 0; i < nthr; i++ )
-         {
-            ranges[i].start = per * i;
-            ranges[i].count = ( i == nthr - 1 ) ? count - per * i : per;
-            if ( pthread_create( &tids[i], NULL, ds_init_thread, &ranges[i] ) )
-               break;
-            started++;
-         }
-         for ( i = 0; i < started; i++ )
-            pthread_join( tids[i], NULL );
-      }
-
-      /* If thread setup failed part-way, finish the rest on this thread rather
-       * than leaving a partially built dataset -- a half-built dataset hashes
-       * happily and produces nothing but rejects. */
+      /* Items are computed four at a time. */
+      b.chunk = ( b.count / ( 16UL * nthr ) + 4 ) & ~3UL;
+      while ( tids && started < nthr
+              && !pthread_create( &tids[ started ], NULL, ds_init_thread, &b ) )
+         started++;
+      /* Never leave a partly built dataset: it hashes happily and produces
+       * nothing but rejects. */
       if ( started < nthr )
-      {
-         unsigned long done = started ? ranges[started-1].start
-                                      + ranges[started-1].count : 0;
-         if ( done < count )
-            rx_core->init_dataset( rx_dataset, rx_cache, done, count - done );
-      }
-
+         ds_build_run( &b );
+      for ( i = 0; i < started; i++ )
+         pthread_join( tids[i], NULL );
       free( tids );
-      free( ranges );
    }
 
    memcpy( rx_seed, seed, 32 );

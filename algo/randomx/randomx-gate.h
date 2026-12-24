@@ -216,13 +216,4 @@ bool rx_variant_panthera_vectors( void );
 bool rx_kat_sfx_vector( void );
 int  rx_kat_full( int full );
 
-/* Measurement modes, driven by randomx-kat-main.c. cpuminer itself never calls
- * these -- `--benchmark` cannot work for randomx (no job means scanhash returns
- * early), so these exist because the alternative was measuring through a
- * vardiff pool at +-20% noise.
- *   rx_kat_bench: one-shot vs batched driver, single thread, ABBA in-process.
- *   rx_kat_sweep: thread-count sweep against one real dataset. */
-int  rx_kat_bench( int nonces );
-int  rx_kat_sweep( int nonces, int maxthreads );
-
 #endif /* RANDOMX_GATE_H */

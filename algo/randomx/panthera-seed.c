@@ -21,6 +21,12 @@
 
 #include "algo/yespower/yespower.h"
 #include "algo/k12/KangarooTwelve.h"
+#include "config/panthera-seed.h"
+
+/* The optimised yespower needs SSE2 or NEON. */
+#if defined(__SSE2__) || defined(__aarch64__)
+  #define PANTHERA_YESPOWER_OPT 1
+#endif
 
 void randomx_panthera_seed( void *seed, size_t len )
 {
@@ -28,16 +34,27 @@ void randomx_panthera_seed( void *seed, size_t len )
    static const yespower_params_t params =
       { YESPOWER_1_0, 2048, 8, NULL, 0 };
 
-   /* yespower_tls_ref, not yespower_tls: the optimised entry point indexes
-    * the global work_restart[] by thread id to poll for an early abort, and
-    * this hook runs deep inside the core with no thread id to give it --
-    * work_restart is also a pointer that is NULL during registration, so the
-    * self-test would fault. The reference implementation touches neither.
+   /* Thread id -1: this runs deep inside the core with no thread id, and an
+    * aborted yespower would leave the seed unprocessed. The reference is also
+    * the fallback should the thread's buffer not be available.
     * Writes 32 bytes; bytes 32..63 of seed are left alone by design. */
-   yespower_tls_ref( (const uint8_t *)seed, len, &params,
-                     (yespower_binary_t *)seed, 0 );
+#if defined(PANTHERA_YESPOWER_OPT)
+   if ( yespower_tls( (const uint8_t *)seed, len, &params,
+                      (yespower_binary_t *)seed, -1 ) != 1 )
+#endif
+      yespower_tls_ref( (const uint8_t *)seed, len, &params,
+                        (yespower_binary_t *)seed, 0 );
 
    /* 32-byte output, no customisation string. Also writes only 32 bytes. */
    KangarooTwelve( (const unsigned char *)seed, len,
                    (unsigned char *)seed, 32, 0, 0 );
+}
+
+/* Releases the calling thread's yespower buffer (2 MiB). The next hash
+ * allocates it again. */
+void randomx_panthera_seed_free( void )
+{
+#if defined(PANTHERA_YESPOWER_OPT)
+   yespower_tls_free();
+#endif
 }

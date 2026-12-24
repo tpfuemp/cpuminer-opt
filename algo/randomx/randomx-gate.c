@@ -19,6 +19,7 @@
 #include "randomx-gate.h"
 #include "randomx-core.h"
 #include "randomx/randomx.h"
+#include "config/panthera-seed.h"
 
 /* --------------------------------------------------------------- helpers */
 
@@ -331,6 +332,7 @@ static bool rx_miner_thread_init( int thr_id )
 static void rx_miner_thread_free( int thr_id )
 {
    rx_vm_free( thr_id );
+   randomx_panthera_seed_free();   /* does nothing for the other cores */
 }
 
 /* Reported to the startup thread-count auto-cap. The dataset and cache are
@@ -343,7 +345,10 @@ static void rx_miner_thread_free( int thr_id )
  * over-reserve by 8x for the smallest variant. */
 static size_t rx_get_workspace_size( void )
 {
-   return (size_t)rx_core->scratchpad_size() + 64 * 1024;
+   size_t size = (size_t)rx_core->scratchpad_size() + 64 * 1024;
+   if ( opt_algo == ALGO_PANTHERA )
+      size += ( 2048 + 128 ) * 1024;      /* yespower buffer of the seed hook */
+   return size;
 }
 
 /* --------------------------------------------------------- registration */

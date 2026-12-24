@@ -19,6 +19,7 @@
 #include "miner.h"
 #include "config/sfx.h"
 #include "config/scash.h"
+#include "config/panthera-seed.h"
 #include "randomx-core.h"
 
 /* Set in the vendored core (randomx/dataset.cpp). Defaults to rx/0's salt. */
@@ -322,10 +323,12 @@ static const rx_vector_t rx_panthera_vectors[] =
 bool rx_variant_panthera_vectors( void )
 {
 #if defined(RANDOMX_HAVE_PANTHERA_CORE)
-   return rx_check_vectors( &rx_core_panthera, RX_PANTHERA_SEED,
+   const bool ok = rx_check_vectors( &rx_core_panthera, RX_PANTHERA_SEED,
                             rx_panthera_vectors,
                             sizeof rx_panthera_vectors / sizeof *rx_panthera_vectors,
                             140, "panthera" );
+   randomx_panthera_seed_free();
+   return ok;
 #else
    return false;
 #endif

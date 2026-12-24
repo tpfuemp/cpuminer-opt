@@ -8,7 +8,7 @@
  *
  * randomx-kat.c deliberately keeps calling the stock core directly: its
  * vectors are rx/0's, so it validates the shared engine whichever variant is
- * selected.
+ * selected. randomx-bench.c measures and cross-checks every core.
  *
  * Signatures are copied from randomx/randomx.h. A mismatch is an ABI
  * mismatch, not a compile error, so keep them in step with that header.

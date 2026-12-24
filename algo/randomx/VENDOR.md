@@ -18,13 +18,28 @@ virtual-memory/W^X layer, so no shim code was needed.
 - **`tests/`, `CMakeLists.txt`, `vcxproj/`, `doc/`:** build and dev scaffolding. The test
   vectors were transcribed into `randomx-kat.c`, which cites the upstream line numbers.
 
-Everything else is byte-identical to upstream.
+Everything else is byte-identical to upstream, except for the edits listed below.
 
-## Do not edit the vendored files
+## Editing the vendored files
 
-Scoped compiler flags and warning suppressions belong in `Makefile.am`
-(`librandomx*_a_CFLAGS`), following the `libcurvehash_secp256k1.a` precedent. Editing the
-vendored source turns every future re-sync into a merge.
+Allowed for measured speedups. Keep each change small and list it here, because every one turns
+a re-sync into a merge. `randomx-kat --cores` must pass before and after with the same checksums.
+
+Current edits, marked `cpuminer:` in the C++ file:
+
+- `jit_compiler_a64_static.S` (main loop) and `emitMemLoadFP()` in `jit_compiler_a64.cpp`: the
+  32-bit integer pairs are loaded and widened in the vector unit (`ldr d` + `sxtl`) instead of
+  `ldpsw` + 2x `ins`. +5 to 6% on a Cortex-A76.
+- `generateProgram()` in `jit_compiler_a64.cpp`: the instruction cache flush skips the unused part
+  of the instruction buffer.
+- `h_FSWAP_R()` in `jit_compiler_a64.cpp`: one `ext` instead of three element moves.
+- `emitAddWrapped()` in `jit_compiler_a64.cpp/.hpp`: a scratchpad offset just below the mask size is
+  subtracted with one instruction instead of added with two.
+- `hashAndFillAes1Rx4()` in `aes_hash.cpp`, aarch64 only: the scratchpad data is the key operand of
+  the next `aese`/`aesd`, which saves the separate XOR. These three together: +1.3 to 1.5%.
+
+Scoped compiler flags and warning suppressions still belong in `Makefile.am`
+(`librandomx*_a_CFLAGS`), following the `libcurvehash_secp256k1.a` precedent.
 
 ## Re-sync procedure
 

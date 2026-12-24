@@ -89,6 +89,7 @@ namespace randomx {
 
 		void emitMovImmediate(uint32_t dst, uint32_t imm, uint8_t* code, uint32_t& codePos);
 		void emitAddImmediate(uint32_t dst, uint32_t src, uint32_t imm, uint8_t* code, uint32_t& codePos);
+		void emitAddWrapped(uint32_t dst, uint32_t src, uint32_t imm, uint32_t size, uint8_t* code, uint32_t& codePos);
 
 		template<uint32_t tmp_reg>
 		void emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos);
