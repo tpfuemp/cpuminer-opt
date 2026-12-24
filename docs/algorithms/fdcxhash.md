@@ -18,8 +18,8 @@ Every hash reads a table of 4.83 GB in RAM. It is built at each start unless
 
 | Machine, 8 threads | Build | Load from file |
 |---|---|---|
-| i7-11700F | 114 s | 2 to 4 s (file still in the disk cache) |
-| NanoPi R6S (RK3588S) | 187 s | not measured |
+| i7-11700F | 93 s | 2 to 4 s (file still in the disk cache) |
+| NanoPi R6S (RK3588S) | 148 s | not measured |
 
 - Mining starts as soon as the table is ready; the file is written afterwards.
 - The table never changes, so the file stays valid. It is the same on all platforms and can be
@@ -45,7 +45,7 @@ Huge pages matter on Linux: an RK3588S does 0.81 MH/s without and 1.43 MH/s with
 
 | Machine | Threads | Hash rate |
 |---|---|---|
-| i7-11700F, Windows, no large pages | 8 | 1.2 to 1.35 MH/s |
+| i7-11700F, Windows, AVX-512 build, no large pages | 8 | 1.45 to 1.55 MH/s |
 | i7-11700F, Linux under WSL | 8 | 1.0 to 1.3 MH/s |
 | NanoPi R6S (RK3588S) | 8 | 1.44 MH/s |
 

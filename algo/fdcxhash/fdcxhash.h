@@ -35,6 +35,15 @@ typedef union { uint64_t w64[16]; uint32_t w32[32]; uint8_t b[128];
 #endif
 #endif
 
+/* Prefetch locality: 0 is faster on Rocket Lake, slower on Kaby Lake. */
+#ifndef FDCX_PREFETCH
+#if defined(__AVX512F__)
+#define FDCX_PREFETCH 0
+#else
+#define FDCX_PREFETCH 3
+#endif
+#endif
+
 extern const uint8_t fdcx_seed[32];
 
 void fdcx_build_cache( fdcx_h512 *cache );

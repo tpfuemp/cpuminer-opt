@@ -153,8 +153,8 @@ void fdcx_build_cache( fdcx_h512 *cache )
       }
 }
 
-/* An item is two independent halves of 512 dependent cache reads. All halves
- * advance together so that their cache misses overlap. */
+/* An item is two halves of 512 dependent cache reads. All halves advance
+ * together and prefetch the next parent right after mixing. */
 AI void build_items( const fdcx_h512 *cache, uint32_t first, fdcx_h1024 *out,
                      const int items )
 {
@@ -170,17 +170,20 @@ AI void build_items( const fdcx_h512 *cache, uint32_t first, fdcx_h1024 *out,
    }
    keccak512_items( mix, H );
 
-   for ( uint32_t r = 0; r < ITEM_PARENTS; r++ )
-   {
+#define PARENT( k, r ) \
+   p[k] = fnv1( ( s0 + k ) ^ (r), mix[k].w32[ (r) & 15 ] ) % FDCX_CACHE_ITEMS; \
+   __builtin_prefetch( &cache[ p[k] ] )
+
+   for ( int k = 0; k < H; k++ ) { PARENT( k, 0 ); }
+   for ( uint32_t r = 1; r <= ITEM_PARENTS; r++ )
       for ( int k = 0; k < H; k++ )
       {
-         p[k] = fnv1( ( s0 + k ) ^ r, mix[k].w32[ r & 15 ] ) % FDCX_CACHE_ITEMS;
-         __builtin_prefetch( &cache[ p[k] ] );
-      }
-      for ( int k = 0; k < H; k++ )
+         const fdcx_h512 *c = &cache[ p[k] ];
          for ( int j = 0; j < 16; j++ )
-            mix[k].w32[j] = fnv1( mix[k].w32[j], cache[ p[k] ].w32[j] );
-   }
+            mix[k].w32[j] = fnv1( mix[k].w32[j], c->w32[j] );
+         if ( r < ITEM_PARENTS ) { PARENT( k, r ); }
+      }
+#undef PARENT
    keccak512_items( mix, H );
    memcpy( out, mix, items * sizeof *out );
 }
@@ -343,8 +346,8 @@ void fdcx_hash_lanes( uint32_t out[ FDCX_LANES ][8], const uint32_t mid[8],
    for ( int k = 0; k < 3; k++ ) \
    { \
       p[l][k] = mix[l].w32[ 4*k ] % FDCX_DATASET_ITEMS; \
-      __builtin_prefetch( dataset[ p[l][k] ].b ); \
-      __builtin_prefetch( dataset[ p[l][k] ].b + 64 ); \
+      __builtin_prefetch( dataset[ p[l][k] ].b, 0, FDCX_PREFETCH ); \
+      __builtin_prefetch( dataset[ p[l][k] ].b + 64, 0, FDCX_PREFETCH ); \
    }
 
    for ( int l = 0; l < FDCX_LANES; l++ ) { FETCH( l ) }
