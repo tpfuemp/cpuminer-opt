@@ -326,6 +326,12 @@ bool rx_stratum_prepare_seed( struct stratum_ctx *sctx )
       pthread_mutex_unlock( &sctx->work_lock );
       return rx_seed_update( seed );
    }
+   if ( rx_algo_key_from_wire( opt_algo ) )
+   {
+      memcpy( seed, sctx->job.rx_seed_hash, 32 );
+      pthread_mutex_unlock( &sctx->work_lock );
+      return rx_seed_update( seed );
+   }
    if ( !sctx->job.rx_job )
    {
       pthread_mutex_unlock( &sctx->work_lock );

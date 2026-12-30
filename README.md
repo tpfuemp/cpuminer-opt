@@ -125,6 +125,7 @@ Supported Algorithms
                           randomx-sfx   Safex Cash (SFX), rx/sfx
                           randomx-arq   ArQmA (ARQ), rx/arq
                           randomx-graft Graft (GRFT), rx/graft
+                          randomx-kv5   Kvanta5 (KV5), rx/kv5
                           randomx-scash Satoshi Cash (SCASH), rx/scash
                           randomx-wow   Wownero (WOW), rx/wow
                           rinhash       RinCoin (RIN)

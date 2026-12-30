@@ -217,7 +217,7 @@ static bool rx_alloc( void )
                          * RANDOMX_DATASET_ITEM_SIZE;
    const int nthr = opt_n_threads > 0 ? opt_n_threads : 1;
 
-   rx_flags = rx_core->get_flags();
+   rx_flags = rx_core->get_flags() | rx_variant()->vm_flags;
 
    /* Large pages are a big win for RandomX -- 2 GB of dependent random reads
     * punishes the TLB -- but the allocation fails outright rather than

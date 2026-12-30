@@ -95,6 +95,8 @@ typedef struct
     * their own, because they move constants the core bakes into constexprs
     * and into an immediate in hand-written assembly. NULL = stock. */
    const struct rx_core_s *core;
+   /* VM flags the variant needs beyond get_flags(), i.e. RANDOMX_FLAG_V2. */
+   unsigned vm_flags;
 } rx_variant_t;
 
 /* Set membership, so the several `opt_algo == ALGO_RANDOMX` tests in the
@@ -118,6 +120,9 @@ bool rx_algo_needs_seed( int algo );
 /* A RandomX algo on the bitcoin stratum, whose dataset key follows from the
  * header's nTime instead of arriving with the job. */
 bool rx_algo_key_from_ntime( int algo );
+
+/* The dataset key is an extra mining.notify parameter on the bitcoin stratum. */
+bool rx_algo_key_from_wire( int algo );
 
 /* Must rx_stratum_prepare_seed() run before a job is published? */
 bool rx_algo_prepares_seed( int algo );
@@ -187,6 +192,13 @@ int  scanhash_randomx_scash( struct work *work, uint32_t max_nonce,
 void rx_scash_job_seed( unsigned char seed[32], const unsigned char *ntime );
 /* rx/scash: the mainnet genesis block. */
 bool rx_variant_scash_vectors( void );
+
+/* --- randomx-kv5.c ------------------------------------------------------ */
+
+int  scanhash_randomx_kv5( struct work *work, uint32_t max_nonce,
+                           uint64_t *hashes_done, struct thr_info *mythr );
+/* rx/kv5: the known-answer vectors of Kvanta5-Core. */
+bool rx_variant_kv5_vectors( void );
 
 /* --- randomx-kat.c ------------------------------------------------------ */
 

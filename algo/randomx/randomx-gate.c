@@ -356,10 +356,11 @@ static size_t rx_get_workspace_size( void )
 bool register_randomx_algo( algo_gate_t *gate )
 {
    const bool scash = opt_algo == ALGO_RANDOMX_SCASH;
+   const bool kv5   = opt_algo == ALGO_RANDOMX_KV5;
 
-   /* getblocktemplate would need the RandomX hash appended to the submitted
-    * header, which the shared submit path cannot do. */
-   if ( scash && !have_stratum && !opt_benchmark )
+   /* The shared getblocktemplate path can neither append Scash's RandomX hash
+    * to the submitted header nor read KV5's seedhash. */
+   if ( ( scash || kv5 ) && !have_stratum && !opt_benchmark )
    {
       applog( LOG_ERR, "%s: only stratum pools are supported",
               algo_names[ opt_algo ] );
@@ -370,9 +371,11 @@ bool register_randomx_algo( algo_gate_t *gate )
    gate->miner_thread_free   = (void*)&rx_miner_thread_free;
    gate->get_workspace_size  = (void*)&rx_get_workspace_size;
 
-   /* Scash keeps the bitcoin defaults for work, nonce and submit. */
+   /* Scash and KV5 keep the bitcoin defaults for work, nonce and submit. */
    if ( scash )
       gate->scanhash         = (void*)&scanhash_randomx_scash;
+   else if ( kv5 )
+      gate->scanhash         = (void*)&scanhash_randomx_kv5;
    else
    {
       gate->scanhash            = (void*)&scanhash_randomx;
@@ -401,9 +404,9 @@ bool register_randomx_algo( algo_gate_t *gate )
     * affects the target actually scanned against -- that is work->rx_target,
     * straight from the pool.
     *
-    * Scash's network difficulty is on the bitcoin scale; pools send share
-    * difficulty scaled by 65536. */
-   opt_target_factor = scash ? 65536. : EXP32;
+    * Scash's and KV5's network difficulty is on the bitcoin scale; pools send
+    * share difficulty scaled by 65536. */
+   opt_target_factor = ( scash || kv5 ) ? 65536. : EXP32;
 
    if ( !rx_vm_pool_init( opt_n_threads > 0 ? opt_n_threads : 1 ) )
    {

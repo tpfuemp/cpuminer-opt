@@ -29,8 +29,10 @@
 
 #include "randomx-core.h"
 #include "randomx-bench.h"
+#include "randomx/configuration.h"   /* RANDOMX_PROGRAM_SIZE_V2 */
 #include "config/sfx.h"
 #include "config/scash.h"
+#include "config/kv5.h"
 #if defined(RANDOMX_HAVE_PANTHERA_CORE)
 #include "config/panthera-seed.h"
 #include "algo/yespower/yespower.h"
@@ -53,6 +55,7 @@ typedef struct
    unsigned         input_len;
    unsigned         nonce_offset;
    bool             commitment;    /* hashed again before the target test */
+   randomx_flags    vm_flags;      /* that get_flags() does not report */
 } bench_algo_t;
 
 /* Cleared by --normal-pages; allocations then take their fallback path. */
@@ -66,12 +69,14 @@ void rx_bench_normal_pages( void )
 #define SALT( s ) s, (unsigned)( sizeof( s ) - 1 )
 
 /* Input sizes are those the miner hashes: a Monero blob is 76 bytes, Scala's
- * is 140, and scash hashes an 80-byte header padded to 112. */
+ * is 140, scash hashes an 80-byte header padded to 112, kv5 the plain header. */
 static const bench_algo_t algos[] =
 {
    { "randomx",       &rx_core_stock, NULL, 0,                         76, 39, false },
    { "randomx-sfx",   &rx_core_stock, SALT( RANDOMX_ARGON_SALT_SFX ),  76, 39, false },
    { "randomx-scash", &rx_core_stock, SALT( RANDOMX_ARGON_SALT_SCASH ), 112, 76, true },
+   { "randomx-kv5",   &rx_core_stock, SALT( RANDOMX_ARGON_SALT_KV5 ),  80, 76, false,
+                      RANDOMX_FLAG_V2 },
 #if defined(RANDOMX_HAVE_WOW_CORE)
    { "randomx-wow",   &rx_core_wow,   NULL, 0,                         76, 39, false },
 #endif
@@ -238,7 +243,7 @@ static bool mem_init( const bench_algo_t *a, bench_mem_t *m, int threads )
 
    memset( m, 0, sizeof *m );
    apply_salt( a );
-   m->flags = rt & ~RANDOMX_FLAG_V2;
+   m->flags = ( rt & ~RANDOMX_FLAG_V2 ) | a->vm_flags;
    m->large = large_flag != RANDOMX_FLAG_DEFAULT;
 
    m->cache = core->alloc_cache( cf | large_flag );
@@ -319,7 +324,9 @@ static void print_config( const bench_algo_t *a, const bench_mem_t *m )
    const rx_core_t *c = a->core;
    printf( "%s: core %s, scratchpad %lu KiB, %lu x %lu x %lu, %s, %s, %s\n",
            a->algo, c->name, c->scratchpad_size() / 1024, c->program_count(),
-           c->program_iterations(), c->program_size(),
+           c->program_iterations(),
+           ( a->vm_flags & RANDOMX_FLAG_V2 )
+              ? (unsigned long)RANDOMX_PROGRAM_SIZE_V2 : c->program_size(),
            ( m->flags & RANDOMX_FLAG_JIT ) ? "JIT" : "INTERPRETER",
            ( m->flags & RANDOMX_FLAG_HARD_AES ) ? "hard AES" : "SOFT AES",
            m->large ? "large pages" : "NORMAL PAGES" );
@@ -370,7 +377,7 @@ static int check_one( const bench_algo_t *a )
 
    if ( !mem_init( a, &m, 0 ) )
       return 1;
-   ref = a->core->create_vm( RANDOMX_FLAG_DEFAULT, m.cache, NULL );
+   ref = a->core->create_vm( a->vm_flags, m.cache, NULL );
    vm  = vm_create( a, &m, &large );
    if ( !ref || !vm )
       printf( "%s: FAIL, could not create a VM\n", a->algo );

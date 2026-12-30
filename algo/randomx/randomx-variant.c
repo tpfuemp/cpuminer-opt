@@ -16,9 +16,11 @@
 #include <string.h>
 #include "randomx-gate.h"
 #include "randomx/randomx.h"
+#include "randomx/configuration.h"   /* RANDOMX_PROGRAM_SIZE_V2 */
 #include "miner.h"
 #include "config/sfx.h"
 #include "config/scash.h"
+#include "config/kv5.h"
 #include "config/panthera-seed.h"
 #include "randomx-core.h"
 
@@ -47,6 +49,11 @@ static const rx_variant_t rx_variants[] =
    /* Not a Monero-dialect algo; see rx_algo_key_from_ntime(). */
    { ALGO_RANDOMX_SCASH, "rx/scash", RX_SALT( RANDOMX_ARGON_SALT_SCASH ),
                                        rx_variant_scash_vectors, NULL },
+
+   /* Not a Monero-dialect algo; see rx_algo_key_from_wire(). */
+   { ALGO_RANDOMX_KV5, "rx/kv5", RX_SALT( RANDOMX_ARGON_SALT_KV5 ),
+                                       rx_variant_kv5_vectors, NULL,
+                                       RANDOMX_FLAG_V2 },
 
    /* Tier 2: its own compiled core, so the salt is already baked in and must
     * NOT also be set at runtime -- config/wow.h supplied it at compile time. */
@@ -388,15 +395,21 @@ bool rx_algo_key_from_ntime( int algo )
    return algo == ALGO_RANDOMX_SCASH;
 }
 
+bool rx_algo_key_from_wire( int algo )
+{
+   return algo == ALGO_RANDOMX_KV5;
+}
+
 bool rx_algo_prepares_seed( int algo )
 {
-   return rx_algo_uses_monero_stratum( algo ) || rx_algo_key_from_ntime( algo );
+   return rx_algo_uses_monero_stratum( algo ) || rx_algo_key_from_ntime( algo )
+       || rx_algo_key_from_wire( algo );
 }
 
 bool rx_algo_uses_monero_stratum( int algo )
 {
    size_t i;
-   if ( rx_algo_key_from_ntime( algo ) )
+   if ( rx_algo_key_from_ntime( algo ) || rx_algo_key_from_wire( algo ) )
       return false;
    for ( i = 0; i < sizeof rx_variants / sizeof *rx_variants; i++ )
       if ( rx_variants[i].algo == algo )
@@ -496,7 +509,9 @@ bool rx_variant_select( int algo )
               rx_core->argon_iterations(),
               rx_core->scratchpad_size() / 1024,
               rx_core->program_count(), rx_core->program_iterations(),
-              rx_core->program_size(),
+              ( rx_cur->vm_flags & RANDOMX_FLAG_V2 )
+                 ? (unsigned long)RANDOMX_PROGRAM_SIZE_V2
+                 : rx_core->program_size(),
               rx_core->superscalar_latency() );
       return true;
    }

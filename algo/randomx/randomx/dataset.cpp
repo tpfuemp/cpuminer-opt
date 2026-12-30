@@ -55,7 +55,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 static_assert(RANDOMX_ARGON_MEMORY % (RANDOMX_ARGON_LANES * ARGON2_SYNC_POINTS) == 0, "RANDOMX_ARGON_MEMORY - invalid value");
 static_assert(ARGON2_BLOCK_SIZE == randomx::ArgonBlockSize, "Unpexpected value of ARGON2_BLOCK_SIZE");
 
-/* cpuminer-opt local change (see internal notes; not upstream).
+/* cpuminer-opt local change (not upstream).
  *
  * The argon2d salt is the entire difference between rx/0 and variants such as
  * rx/sfx, and it is consumed only here, once per epoch, when the cache is

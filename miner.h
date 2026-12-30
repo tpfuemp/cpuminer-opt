@@ -749,6 +749,7 @@ enum algos {
         ALGO_RANDOMX,
         ALGO_RANDOMX_ARQ,
         ALGO_RANDOMX_GRAFT,
+        ALGO_RANDOMX_KV5,
         ALGO_RANDOMX_SCASH,
         ALGO_RANDOMX_SFX,
         ALGO_RANDOMX_WOW,
@@ -890,6 +891,7 @@ static const char* const algo_names[] = {
         "randomx",
         "randomx-arq",
         "randomx-graft",
+        "randomx-kv5",
         "randomx-scash",
         "randomx-sfx",
         "randomx-wow",
@@ -1101,6 +1103,7 @@ Options:\n\
                           randomx       Monero (XMR), rx/0\n\
                           randomx-arq   ArQmA (ARQ), rx/arq\n\
                           randomx-graft Graft (GRFT), rx/graft\n\
+                          randomx-kv5   Kvanta5 (KV5), rx/kv5\n\
                           randomx-scash Satoshi Cash (SCASH), rx/scash\n\
                           randomx-sfx   Safex Cash (SFX), rx/sfx\n\
                           randomx-wow   Wownero (WOW), rx/wow\n\

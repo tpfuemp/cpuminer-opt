@@ -708,6 +708,7 @@ cpuminer_SOURCES += \
   algo/randomx/randomx-vm.c \
   algo/randomx/randomx-variant.c \
   algo/randomx/randomx-scash.c \
+  algo/randomx/randomx-kv5.c \
   algo/randomx/randomx-core.c \
   algo/randomx/panthera-seed.c \
   algo/randomx/randomx-kat.c

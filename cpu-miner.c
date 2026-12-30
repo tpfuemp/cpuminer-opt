@@ -2470,6 +2470,8 @@ static void stratum_gen_work( struct stratum_ctx *sctx, struct work *g_work )
    g_work->odokey = sctx->job.odokey;   // Odocrypt epoch key (0 if not sent)
 
    g_work->rx_work = sctx->job.rx_job;
+   if ( opt_algo == ALGO_RANDOMX_KV5 )
+      memcpy( g_work->rx_seed_hash, sctx->job.rx_seed_hash, 32 );
    g_work->hoosat_work = sctx->job.hoosat_job && opt_algo == ALGO_HOOSAT;
    if ( g_work->rx_work || g_work->hoosat_work )
    {
