@@ -73,6 +73,26 @@ If not what makes it happen or not happen?
 Change Log
 ----------
 
+v2026.12.3 (tpfuemp fork, based on v26.1)
+
+New algo:
+  randomx-kv5    Kvanta5 (KV5), RandomX rx/kv5
+
+Faster on Linux when no huge pages are reserved (vm.nr_hugepages = 0). The
+miner now asks for transparent huge pages, which need no setup:
+  RandomX        29-53% on x86-64, 19-47% on Cortex-A76 cores
+  verthash       35% on x86-64, 65% on Cortex-A76 cores
+  scryptn2       13%, also other scrypt with a very large N
+
+Faster on aarch64:
+  RandomX        13-15% per Cortex-A55 core, 1-3% with all cores of an RK3588S
+
+Fixes:
+  The miner crashed when the first job from a pool was invalid, for example
+  while the pool was restarting.
+  Changing the verthash data file over the REST API crashed the miner when
+  huge pages were in use.
+
 v2026.12.2 (tpfuemp fork, based on v26.1)
 
 New algos:
