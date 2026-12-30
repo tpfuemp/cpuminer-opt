@@ -37,6 +37,11 @@ Current edits, marked `cpuminer:` in the C++ file:
   subtracted with one instruction instead of added with two.
 - `hashAndFillAes1Rx4()` in `aes_hash.cpp`, aarch64 only: the scratchpad data is the key operand of
   the next `aese`/`aesd`, which saves the separate XOR. These three together: +1.3 to 1.5%.
+- V2 F/E mix in `jit_compiler_a64_static.S`: the same key folding, with each `aese`/`aesmc` pair
+  adjacent. RandomX V2 only: +3.7% on one Cortex-A76, about +2% with all cores of an RK3588S.
+- `AlignedAllocator::allocMemory()` in `allocator.cpp`, Linux only: buffers of 256 KiB and more are
+  2 MiB aligned and ask for transparent huge pages. +50% on an i7-7700K (rx/0, 4 threads) when no
+  huge pages are reserved.
 
 Scoped compiler flags and warning suppressions still belong in `Makefile.am`
 (`librandomx*_a_CFLAGS`), following the `libcurvehash_secp256k1.a` precedent.

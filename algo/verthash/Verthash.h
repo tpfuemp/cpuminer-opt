@@ -32,6 +32,7 @@ typedef struct VerthashInfo
     uint8_t* data;
     uint64_t dataSize;
     uint32_t bitmask;
+    int hugePages;    // data needs free_hugepages()
 } verthash_info_t;
 
 //! Must be called before usage. Reset all fields and set a mining data file name.

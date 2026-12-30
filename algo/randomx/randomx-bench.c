@@ -25,6 +25,7 @@
 #include <pthread.h>
 #if defined(__linux__)
 #include <sched.h>
+#include <sys/prctl.h>
 #endif
 
 #include "randomx-core.h"
@@ -58,12 +59,20 @@ typedef struct
    randomx_flags    vm_flags;      /* that get_flags() does not report */
 } bench_algo_t;
 
-/* Cleared by --normal-pages; allocations then take their fallback path. */
+/* Cleared by --normal-pages and --thp: no reserved huge pages. */
 static randomx_flags large_flag = RANDOMX_FLAG_LARGE_PAGES;
 
-void rx_bench_normal_pages( void )
+static const char *small_pages = "NORMAL PAGES";
+
+void rx_bench_normal_pages( bool transparent )
 {
    large_flag = RANDOMX_FLAG_DEFAULT;
+   if ( transparent )
+      small_pages = "transparent huge pages if granted";
+#if defined(PR_SET_THP_DISABLE)
+   else
+      prctl( PR_SET_THP_DISABLE, 1, 0, 0, 0 );
+#endif
 }
 
 #define SALT( s ) s, (unsigned)( sizeof( s ) - 1 )
@@ -329,7 +338,7 @@ static void print_config( const bench_algo_t *a, const bench_mem_t *m )
               ? (unsigned long)RANDOMX_PROGRAM_SIZE_V2 : c->program_size(),
            ( m->flags & RANDOMX_FLAG_JIT ) ? "JIT" : "INTERPRETER",
            ( m->flags & RANDOMX_FLAG_HARD_AES ) ? "hard AES" : "SOFT AES",
-           m->large ? "large pages" : "NORMAL PAGES" );
+           m->large ? "large pages" : small_pages );
 }
 
 static bool drivers_agree( const bench_algo_t *a, randomx_vm *vm )

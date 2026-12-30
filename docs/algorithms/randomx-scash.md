@@ -42,8 +42,9 @@ supported, and neither is solo mining.
 
 ## Memory
 
-Same as rx/0: 2080 MiB dataset, 256 MiB cache, 2 MiB per thread. Huge pages matter; the
-miner prints the exact `sysctl` command when they are missing.
+Same as rx/0: 2080 MiB dataset, 256 MiB cache, 2 MiB per thread. Huge pages matter. On
+Linux the miner uses reserved ones if there are any, else transparent ones; it prints the exact
+`sysctl` command when it gets neither.
 
 ## Correctness
 

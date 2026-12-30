@@ -21,6 +21,7 @@ int verthash_info_init(verthash_info_t* info, const char* file_name)
     info->data = NULL;
     info->dataSize = 0;
     info->bitmask = 0;
+    info->hugePages = 0;
     size_t fileNameLen;
 
     if ( !file_name || !( fileNameLen = strlen( file_name ) ) ) 
@@ -85,10 +86,18 @@ int verthash_info_init(verthash_info_t* info, const char* file_name)
     }
 
     // Allocate data
+    const char *pages = "reserved";
     info->data = (uint8_t *)malloc_hugepages( fileSize );
+    if ( !info->data )
+    {
+       pages = "transparent";
+       info->data = (uint8_t *)malloc_transparent_hugepages( fileSize );
+    }
     if ( info->data )
     {
-       if ( !opt_quiet ) applog( LOG_INFO, "Verthash data is using huge pages");
+       info->hugePages = 1;
+       if ( !opt_quiet )
+          applog( LOG_INFO, "Verthash data is using %s huge pages", pages );
     }
     else
        info->data = (uint8_t *)mm_malloc( fileSize, 64 );
@@ -99,12 +108,14 @@ int verthash_info_init(verthash_info_t* info, const char* file_name)
         // Memory allocation fatal error.
         return 2;
     }
+    info->dataSize = fileSize;
 
     // Load data
     if ( !fread( info->data, fileSize, 1, fileMiningData ) )
     {
         applog( LOG_ERR, "File system error reading %s", info->fileName );
         fclose(fileMiningData);
+        verthash_info_free( info );
         return -1;
     }
 
@@ -112,7 +123,6 @@ int verthash_info_init(verthash_info_t* info, const char* file_name)
 
     // Update fields
     info->bitmask = ((fileSize - VH_HASH_OUT_SIZE)/VH_BYTE_ALIGNMENT) + 1;
-    info->dataSize = fileSize;
 
     applog( LOG_NOTICE, "Using Verthash data file '%s'", info->fileName );
     return 0;
@@ -121,8 +131,12 @@ int verthash_info_init(verthash_info_t* info, const char* file_name)
 //-----------------------------------------------------------------------------
 void verthash_info_free(verthash_info_t* info)
 {
-    free(info->fileName);
-    free(info->data);
+    free( info->fileName );
+    if ( info->hugePages ) free_hugepages( info->data, info->dataSize );
+    else                   mm_free( info->data );
+    info->fileName = NULL;
+    info->data = NULL;
+    info->hugePages = 0;
     info->dataSize = 0;
     info->bitmask = 0;
 }

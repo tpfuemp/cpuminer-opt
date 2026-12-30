@@ -125,6 +125,41 @@ static size_t rx_hugepage_size( void )
 #endif
 }
 
+/* The kernel grants transparent huge pages on request unless set to "never". */
+static bool rx_thp_enabled( void )
+{
+   bool on = false;
+#if defined(__linux__)
+   FILE *f = fopen( "/sys/kernel/mm/transparent_hugepage/enabled", "r" );
+   char line[128];
+   if ( !f ) return false;
+   on = fgets( line, sizeof line, f ) && !strstr( line, "[never]" );
+   fclose( f );
+#endif
+   return on;
+}
+
+static const char *rx_small_pages( void )
+{
+   return rx_thp_enabled() ? "transparent huge pages" : "normal pages";
+}
+
+/* Bytes this process really has in transparent huge pages. */
+static size_t rx_thp_bytes( void )
+{
+   size_t kb = 0;
+#if defined(__linux__)
+   FILE *f = fopen( "/proc/self/smaps_rollup", "r" );
+   char line[256];
+   if ( !f ) return 0;
+   while ( fgets( line, sizeof line, f ) )
+      if ( sscanf( line, "AnonHugePages: %zu kB", &kb ) == 1 )
+         break;
+   fclose( f );
+#endif
+   return kb * 1024;
+}
+
 /* Count the cpus at the highest max frequency and return their mask; 0 if the
  * topology is homogeneous or cpufreq is unreadable. The thread-count hint below
  * needs this because homogeneous and big.LITTLE want opposite advice. */
@@ -241,7 +276,7 @@ static bool rx_alloc( void )
     * when a variant core is using 128. */
    applog( LOG_INFO, "RandomX cache:   %lu MiB, %s",
            rx_core->argon_memory() / 1024,
-           rx_cache_lp ? "large pages" : "normal pages" );
+           rx_cache_lp ? "large pages" : rx_small_pages() );
 
    /* Fast mode. Fall back to light mode rather than refusing to mine: light
     * mode is 5-10x slower but works on small boxes. */
@@ -256,7 +291,7 @@ static bool rx_alloc( void )
       rx_flags |= RANDOMX_FLAG_FULL_MEM;
       applog( LOG_INFO, "RandomX dataset: %zu MiB, %s",
               ds_bytes / ( 1024 * 1024 ),
-              rx_dataset_lp ? "large pages" : "normal pages" );
+              rx_dataset_lp ? "large pages" : rx_small_pages() );
    }
    else
       applog( LOG_WARNING, "RandomX: dataset allocation failed, falling back "
@@ -273,7 +308,8 @@ static bool rx_alloc( void )
       applog( LOG_WARNING, "RandomX: hardware AES compiled but not selected "
                            "at runtime -- soft AES will be used" );
 
-   if ( !rx_cache_lp || ( rx_full_mode && !rx_dataset_lp ) )
+   if ( ( !rx_cache_lp || ( rx_full_mode && !rx_dataset_lp ) )
+        && !rx_thp_enabled() )
       rx_advise_hugepages( ds_bytes, nthr );
 
    /* Thread-count hint. RandomX saturates memory long before it saturates
@@ -367,6 +403,15 @@ static bool rx_reseed( const unsigned char *seed )
    applog( LOG_BLUE, "RandomX %s dataset built for seed %.16s... in %.1fs",
            rx_full_mode ? "full" : "light", hex,
            (double)dt.tv_sec + (double)dt.tv_usec / 1e6 );
+
+   /* With fragmented memory the kernel may not grant them. */
+   if ( rx_full_mode && !rx_dataset_lp && rx_thp_enabled() )
+   {
+      const size_t ds_bytes = (size_t)rx_core->dataset_item_count()
+                            * RANDOMX_DATASET_ITEM_SIZE;
+      if ( rx_thp_bytes() < ds_bytes / 2 )
+         rx_advise_hugepages( ds_bytes, opt_n_threads > 0 ? opt_n_threads : 1 );
+   }
    return true;
 }
 
@@ -530,8 +575,8 @@ randomx_vm *rx_vm_get( int thr_id )
          if ( vm && !rx_vm_lp_warned )
          {
             rx_vm_lp_warned = true;
-            applog( LOG_INFO, "RandomX scratchpad: %lu KiB/thread, normal pages",
-                    rx_core->scratchpad_size() / 1024 );
+            applog( LOG_INFO, "RandomX scratchpad: %lu KiB/thread, %s",
+                    rx_core->scratchpad_size() / 1024, rx_small_pages() );
          }
       }
 

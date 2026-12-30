@@ -1446,12 +1446,18 @@ static __thread bool scratchbuf_huge = false;
 
 bool scrypt_miner_thread_init( int thr_id )
 {
+   const char *pages = "reserved";
    scratchbuf = malloc_hugepages( scratchbuf_size );
+   if ( !scratchbuf )
+   {
+      pages = "transparent";
+      scratchbuf = malloc_transparent_hugepages( scratchbuf_size );
+   }
    if ( scratchbuf )
    {
       scratchbuf_huge = true;
       if ( opt_debug )
-         applog( LOG_NOTICE, "Thread %u is using huge pages", thr_id );
+         applog( LOG_NOTICE, "Thread %u is using %s huge pages", thr_id, pages );
    }
    else
    {

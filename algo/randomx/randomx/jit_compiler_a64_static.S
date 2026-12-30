@@ -361,67 +361,43 @@ DECL(randomx_program_aarch64_v2_FE_mix):
 	# Or, JIT compiler will write a "b randomx_program_aarch64_v2_FE_mix_soft_aes" if we're running RandomX v2 with soft AES
 	b DECL(randomx_program_aarch64_v1_FE_mix)
 
-	# f0 = aesenc(f0, e0), f1 = aesdec(f1, e0), f2 = aesenc(f2, e0), f3 = aesdec(f3, e0)
+	# Four rounds with keys e0-e3. aese/aesd XOR their key first, so each takes the
+	# key of the previous round. Keep the pairs adjacent for instruction fusion.
 
 	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v28.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v28.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v28.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v20.16b
-	eor	v17.16b, v17.16b, v20.16b
-	eor	v18.16b, v18.16b, v20.16b
-	eor	v19.16b, v19.16b, v20.16b
-
-	# f0 = aesenc(f0, e1), f1 = aesdec(f1, e1), f2 = aesenc(f2, e1), f3 = aesdec(f3, e1)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	aese	v16.16b, v20.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v20.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v20.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v20.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v21.16b
-	eor	v17.16b, v17.16b, v21.16b
-	eor	v18.16b, v18.16b, v21.16b
-	eor	v19.16b, v19.16b, v21.16b
-
-	# f0 = aesenc(f0, e2), f1 = aesdec(f1, e2), f2 = aesenc(f2, e2), f3 = aesdec(f3, e2)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	aese	v16.16b, v21.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v21.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v21.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v21.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v22.16b
-	eor	v17.16b, v17.16b, v22.16b
-	eor	v18.16b, v18.16b, v22.16b
-	eor	v19.16b, v19.16b, v22.16b
-
-	# f0 = aesenc(f0, e3), f1 = aesdec(f1, e3), f2 = aesenc(f2, e3), f3 = aesdec(f3, e3)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	aese	v16.16b, v22.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v22.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v22.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v22.16b
 	aesimc	v19.16b, v19.16b
 
 	eor	v16.16b, v16.16b, v23.16b

@@ -27,6 +27,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <new>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #include "allocator.hpp"
 #include "intrin_portable.h"
 #include "virtual_memory.h"
@@ -36,6 +39,18 @@ namespace randomx {
 
 	template<size_t alignment>
 	void* AlignedAllocator<alignment>::allocMemory(size_t count) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+		// cpuminer: ask for transparent huge pages
+		constexpr size_t hugePage = 2 * 1024 * 1024;
+		if (count >= 256 * 1024) {
+			const size_t size = (count + hugePage - 1) & ~(hugePage - 1);
+			void *huge = rx_aligned_alloc(size, hugePage);
+			if (huge != nullptr) {
+				madvise(huge, size, MADV_HUGEPAGE);
+				return huge;
+			}
+		}
+#endif
 		void *mem = rx_aligned_alloc(count, alignment);
 		if (mem == nullptr)
 			throw std::bad_alloc();

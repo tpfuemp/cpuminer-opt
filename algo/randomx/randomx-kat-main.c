@@ -82,7 +82,9 @@ int main( int argc, char **argv )
                 && ( ncpus = parse_cpus( argv[ i + 1 ], cpus, 32 ) ) )
          i++;
       else if ( !strcmp( argv[i], "--normal-pages" ) )
-         rx_bench_normal_pages();
+         rx_bench_normal_pages( false );
+      else if ( !strcmp( argv[i], "--thp" ) )
+         rx_bench_normal_pages( true );
       else if ( !strcmp( argv[i], "--bench" ) )
       {
          bench = 1;
@@ -104,6 +106,7 @@ int main( int argc, char **argv )
             "--pin binds thread N to cpu N, the miner's default (Linux only).\n"
             "--cpus 4,5,0,1 binds thread N to the Nth entry instead.\n"
             "--normal-pages measures without huge pages.\n"
+            "--thp measures with transparent instead of reserved huge pages.\n"
             "NAME is a cpuminer algo name (default randomx; all for --cores).\n"
             "Without NONCES the count is calibrated to the core's speed.\n",
             argv[0], argv[0], argv[0], argv[0] );

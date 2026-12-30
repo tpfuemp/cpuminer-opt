@@ -24,7 +24,7 @@ int rx_bench_drivers( const char *algo, int nonces, int init_threads );
 int rx_bench_sweep( const char *algo, int nonces, int maxthreads,
                     int init_threads, const int *cpus );
 
-/* Use normal pages even when huge pages are available. */
-void rx_bench_normal_pages( void );
+/* Do not use reserved huge pages; transparent ones only if asked for. */
+void rx_bench_normal_pages( bool transparent );
 
 #endif /* RANDOMX_BENCH_H */

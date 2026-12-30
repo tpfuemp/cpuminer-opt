@@ -20,7 +20,11 @@
 // Attempt to allocate memory backed by 2 MiB pages, returns NULL on failure.
 void *malloc_hugepages( size_t size );
 
-// Release a block from malloc_hugepages(). This is mmap'd memory, NOT malloc'd:
+// Same, but asks for transparent huge pages, which need no reserved pool.
+// Linux only; returns NULL below 2 MiB. The kernel may still use small pages.
+void *malloc_transparent_hugepages( size_t size );
+
+// Release a block from either function above. This is mmap'd memory, NOT malloc'd:
 // free() on it is undefined. Pass the ORIGINAL requested size, the page
 // rounding is repeated here. Callers must remember which allocator they got
 // their block from -- the pointer does not say.

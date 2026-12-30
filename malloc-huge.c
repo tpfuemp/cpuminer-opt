@@ -34,6 +34,34 @@ void *malloc_hugepages( size_t size )
 #endif
 }
 
+void *malloc_transparent_hugepages( size_t size )
+{
+#if defined(__linux__) && defined(MADV_HUGEPAGE) && defined(MAP_HUGETLB)
+   const size_t hugepage_mask = (size_t)HUGEPAGE_SIZE_2M - 1;
+   if ( size < HUGEPAGE_SIZE_2M ) return NULL;
+   size = ( size + hugepage_mask ) & (~hugepage_mask);
+
+   // Only 2 MiB aligned ranges qualify: map one page more, unmap the excess.
+   uint8_t *base = mmap( NULL, size + HUGEPAGE_SIZE_2M, PROT_READ | PROT_WRITE,
+                         MAP_ANON | MAP_PRIVATE, -1, 0 );
+   if ( base == MAP_FAILED ) return NULL;
+   const size_t head = -(uintptr_t)base & hugepage_mask;
+   uint8_t *p = base + head;
+   if ( head ) munmap( base, head );
+   munmap( p + size, HUGEPAGE_SIZE_2M - head );
+
+   if ( madvise( p, size, MADV_HUGEPAGE ) )
+   {
+      munmap( p, size );
+      return NULL;
+   }
+   return p;
+#else
+   (void)size;
+   return NULL;
+#endif
+}
+
 void free_hugepages( void *p, size_t size )
 {
 #if !(defined(MAP_HUGETLB) && defined(MAP_ANON))
