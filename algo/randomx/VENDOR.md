@@ -39,6 +39,9 @@ Current edits, marked `cpuminer:` in the C++ file:
   the next `aese`/`aesd`, which saves the separate XOR. These three together: +1.3 to 1.5%.
 - V2 F/E mix in `jit_compiler_a64_static.S`: the same key folding, with each `aese`/`aesmc` pair
   adjacent. RandomX V2 only: +3.7% on one Cortex-A76, about +2% with all cores of an RK3588S.
+- `jit_scheduler_a64.hpp` (ours, not vendored) and its calls in `jit_compiler_a64.cpp/.hpp`: reorders
+  the VM instructions for in-order cores such as the Cortex-A55, chosen at run time. Temporary
+  registers rotate between x20, x10 and x19 for it.
 - `AlignedAllocator::allocMemory()` in `allocator.cpp`, Linux only: buffers of 256 KiB and more are
   2 MiB aligned and ask for transparent huge pages. +50% on an i7-7700K (rx/0, 4 threads) when no
   huge pages are reserved.

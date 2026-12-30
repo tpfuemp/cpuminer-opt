@@ -73,6 +73,15 @@ namespace randomx {
 		uint32_t literalPos;
 		uint32_t num32bitLiterals;
 
+		// cpuminer: instruction scheduling, see jit_scheduler_a64.hpp
+		uint64_t branchTargets[RANDOMX_PROGRAM_MAX_SIZE * 12 / 64 + 1];
+		uint32_t programCount = 0;
+		uint32_t tmpRegIndex = 0;
+		bool inOrderCore = false;
+		uint32_t nextTmpReg();
+		void markBranchTarget(uint32_t pos);
+		void scheduleProgram(uint32_t end);
+
 		randomx_flags flags;
 
 		static void emit32(uint32_t val, uint8_t* code, uint32_t& codePos)
@@ -91,8 +100,7 @@ namespace randomx {
 		void emitAddImmediate(uint32_t dst, uint32_t src, uint32_t imm, uint8_t* code, uint32_t& codePos);
 		void emitAddWrapped(uint32_t dst, uint32_t src, uint32_t imm, uint32_t size, uint8_t* code, uint32_t& codePos);
 
-		template<uint32_t tmp_reg>
-		void emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos);
+		void emitMemLoad(uint32_t tmp_reg, uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos);
 
 		template<uint32_t tmp_reg_fp>
 		void emitMemLoadFP(uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos);

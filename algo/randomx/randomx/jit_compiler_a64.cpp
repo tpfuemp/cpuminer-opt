@@ -28,6 +28,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "jit_compiler_a64.hpp"
+#include "jit_scheduler_a64.hpp"
 #include "superscalar.hpp"
 #include "program.hpp"
 #include "reciprocal.h"
@@ -125,6 +126,31 @@ void JitCompilerA64::enableAll()
 	setPagesRWX(code, CodeSize + CalcDatasetItemSize);
 }
 
+// cpuminer: the core is looked up again now and then, unpinned threads move
+void JitCompilerA64::scheduleProgram(uint32_t end)
+{
+	if (programCount++ % 64 == 0)
+		inOrderCore = onInOrderCore();
+
+	if (inOrderCore)
+		SchedulerA64::run((uint32_t*)(code + PrologueSize), (end - PrologueSize) / 4, branchTargets);
+}
+
+void JitCompilerA64::markBranchTarget(uint32_t pos)
+{
+	pos = (pos - PrologueSize) / 4;
+	branchTargets[pos / 64] |= 1ull << (pos % 64);
+}
+
+// cpuminer: x10 is free while the VM instructions run. More than one temporary
+// register leaves the scheduler something to reorder.
+uint32_t JitCompilerA64::nextTmpReg()
+{
+	static constexpr uint8_t regs[3] = { 20, 10, 19 };
+	tmpRegIndex = tmpRegIndex == 2 ? 0 : tmpRegIndex + 1;
+	return regs[tmpRegIndex];
+}
+
 void JitCompilerA64::generateProgram(Program& program, ProgramConfiguration& config)
 {
 	uint32_t codePos = MainLoopBegin + 4;
@@ -138,6 +164,7 @@ void JitCompilerA64::generateProgram(Program& program, ProgramConfiguration& con
 	codePos = PrologueSize;
 	literalPos = ImulRcpLiteralsEnd;
 	num32bitLiterals = 0;
+	memset(branchTargets, 0, sizeof(branchTargets));
 
 	for (uint32_t i = 0; i < RegistersCount; ++i)
 		reg_changed_offset[i] = codePos;
@@ -149,6 +176,8 @@ void JitCompilerA64::generateProgram(Program& program, ProgramConfiguration& con
 		instr.dst %= RegistersCount;
 		(this->*engine[instr.opcode])(instr, codePos);
 	}
+
+	scheduleProgram(codePos);
 
 	// Update spMix2
 	// eor w20, config.readReg2, config.readReg3
@@ -234,6 +263,7 @@ void JitCompilerA64::generateProgramLight(Program& program, ProgramConfiguration
 	codePos = PrologueSize;
 	literalPos = ImulRcpLiteralsEnd;
 	num32bitLiterals = 0;
+	memset(branchTargets, 0, sizeof(branchTargets));
 
 	for (uint32_t i = 0; i < RegistersCount; ++i)
 		reg_changed_offset[i] = codePos;
@@ -245,6 +275,8 @@ void JitCompilerA64::generateProgramLight(Program& program, ProgramConfiguration
 		instr.dst %= RegistersCount;
 		(this->*engine[instr.opcode])(instr, codePos);
 	}
+
+	scheduleProgram(codePos);
 
 	// Update spMix2
 	// eor w20, config.readReg2, config.readReg3
@@ -543,8 +575,7 @@ void JitCompilerA64::emitAddWrapped(uint32_t dst, uint32_t src, uint32_t imm, ui
 	emitAddImmediate(dst, src, imm, code, codePos);
 }
 
-template<uint32_t tmp_reg>
-void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos)
+void JitCompilerA64::emitMemLoad(uint32_t tmp_reg, uint32_t dst, uint32_t src, Instruction& instr, uint8_t* code, uint32_t& codePos)
 {
 	uint32_t k = codePos;
 
@@ -555,9 +586,9 @@ void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr,
 		const uint32_t size = instr.getModMem() ? RANDOMX_SCRATCHPAD_L1 : RANDOMX_SCRATCHPAD_L2;
 		emitAddWrapped(tmp_reg, src, imm & (size - 1), size, code, k);
 
-		constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-		constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-		constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+		const uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+		const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+		const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
 
 		emit32(instr.getModMem() ? andInstrL1 : andInstrL2, code, k);
 
@@ -582,14 +613,14 @@ void JitCompilerA64::emitMemLoadFP(uint32_t src, Instruction& instr, uint8_t* co
 	uint32_t k = codePos;
 
 	uint32_t imm = instr.getImm32();
-	constexpr uint32_t tmp_reg = 19;
+	const uint32_t tmp_reg = nextTmpReg();
 
 	const uint32_t size = instr.getModMem() ? RANDOMX_SCRATCHPAD_L1 : RANDOMX_SCRATCHPAD_L2;
 	emitAddWrapped(tmp_reg, src, imm & (size - 1), size, code, k);
 
-	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-	constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+	const uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+	const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+	const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
 
 	emit32(instr.getModMem() ? andInstrL1 : andInstrL2, code, k);
 
@@ -631,8 +662,8 @@ void JitCompilerA64::h_IADD_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// add dst, dst, tmp_reg
 	emit32(ARMV8A::ADD | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -658,7 +689,7 @@ void JitCompilerA64::h_ISUB_R(Instruction& instr, uint32_t& codePos)
 		const uint32_t imm = instr.getImm32();
 
 		if (imm == 0x80000000ul) {
-			constexpr uint32_t tmp_reg = 20;
+			const uint32_t tmp_reg = nextTmpReg();
 			emit32(ARMV8A::MOVZ | tmp_reg | (1u << 21) | (0x8000u << 5), code, k);
 			emit32(ARMV8A::ADD | dst | (dst << 5) | (tmp_reg << 16), code, k);
 		}
@@ -678,8 +709,8 @@ void JitCompilerA64::h_ISUB_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// sub dst, dst, tmp_reg
 	emit32(ARMV8A::SUB | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -697,7 +728,7 @@ void JitCompilerA64::h_IMUL_R(Instruction& instr, uint32_t& codePos)
 
 	if (src == dst)
 	{
-		src = 20;
+		src = nextTmpReg();
 		emitMovImmediate(src, instr.getImm32(), code, k);
 	}
 
@@ -715,8 +746,8 @@ void JitCompilerA64::h_IMUL_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// sub dst, dst, tmp_reg
 	emit32(ARMV8A::MUL | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -746,8 +777,8 @@ void JitCompilerA64::h_IMULH_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// umulh dst, dst, tmp_reg
 	emit32(ARMV8A::UMULH | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -777,8 +808,8 @@ void JitCompilerA64::h_ISMULH_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// smulh dst, dst, tmp_reg
 	emit32(ARMV8A::SMULH | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -795,7 +826,7 @@ void JitCompilerA64::h_IMUL_RCP(Instruction& instr, uint32_t& codePos)
 
 	uint32_t k = codePos;
 
-	constexpr uint32_t tmp_reg = 20;
+	const uint32_t tmp_reg = nextTmpReg();
 	const uint32_t dst = IntRegMap[instr.dst];
 
 	const uint32_t literal_id = (ImulRcpLiteralsEnd - literalPos) / sizeof(uint64_t);
@@ -844,7 +875,7 @@ void JitCompilerA64::h_IXOR_R(Instruction& instr, uint32_t& codePos)
 
 	if (src == dst)
 	{
-		src = 20;
+		src = nextTmpReg();
 		emitMovImmediate(src, instr.getImm32(), code, k);
 	}
 
@@ -862,8 +893,8 @@ void JitCompilerA64::h_IXOR_M(Instruction& instr, uint32_t& codePos)
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
 
-	constexpr uint32_t tmp_reg = 20;
-	emitMemLoad<tmp_reg>(dst, src, instr, code, k);
+	const uint32_t tmp_reg = nextTmpReg();
+	emitMemLoad(tmp_reg, dst, src, instr, code, k);
 
 	// eor dst, dst, tmp_reg
 	emit32(ARMV8A::EOR | dst | (dst << 5) | (tmp_reg << 16), code, k);
@@ -900,7 +931,7 @@ void JitCompilerA64::h_IROL_R(Instruction& instr, uint32_t& codePos)
 
 	if (src != dst)
 	{
-		constexpr uint32_t tmp_reg = 20;
+		const uint32_t tmp_reg = nextTmpReg();
 
 		// sub tmp_reg, xzr, src
 		emit32(ARMV8A::SUB | tmp_reg | (31 << 5) | (src << 16), code, k);
@@ -928,7 +959,7 @@ void JitCompilerA64::h_ISWAP_R(Instruction& instr, uint32_t& codePos)
 
 	uint32_t k = codePos;
 
-	constexpr uint32_t tmp_reg = 20;
+	const uint32_t tmp_reg = nextTmpReg();
 	emit32(ARMV8A::MOV_REG | tmp_reg | (dst << 16), code, k);
 	emit32(ARMV8A::MOV_REG | dst | (src << 16), code, k);
 	emit32(ARMV8A::MOV_REG | src | (tmp_reg << 16), code, k);
@@ -1053,6 +1084,7 @@ void JitCompilerA64::h_CBRANCH(Instruction& instr, uint32_t& codePos)
 	emit32((0xF2781C1F - (modCond << 16)) | (dst << 5), code, k);
 
 	int32_t offset = reg_changed_offset[instr.dst];
+	markBranchTarget(offset);
 	offset = ((offset - k) >> 2) & ((1 << 19) - 1);
 
 	// beq target
@@ -1082,6 +1114,7 @@ void JitCompilerA64::h_CFROUND(Instruction& instr, uint32_t& codePos)
 
 		// bne next
 		emit32(0x54000081, code, k);
+		markBranchTarget(k + 12);
 	}
 
 	// bfi fpcr_tmp_reg, tmp_reg, 40, 2
@@ -1102,7 +1135,7 @@ void JitCompilerA64::h_ISTORE(Instruction& instr, uint32_t& codePos)
 
 	const uint32_t src = IntRegMap[instr.src];
 	const uint32_t dst = IntRegMap[instr.dst];
-	constexpr uint32_t tmp_reg = 20;
+	const uint32_t tmp_reg = nextTmpReg();
 
 	uint32_t imm = instr.getImm32();
 
@@ -1112,10 +1145,10 @@ void JitCompilerA64::h_ISTORE(Instruction& instr, uint32_t& codePos)
 
 	emitAddWrapped(tmp_reg, dst, imm & (size - 1), size, code, k);
 
-	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-	constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
-	constexpr uint32_t andInstrL3 = t | ((Log2(RANDOMX_SCRATCHPAD_L3) - 4) << 10);
+	const uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+	const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+	const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+	const uint32_t andInstrL3 = t | ((Log2(RANDOMX_SCRATCHPAD_L3) - 4) << 10);
 
 	emit32((instr.getModCond() < StoreL3Condition) ? (instr.getModMem() ? andInstrL1 : andInstrL2) : andInstrL3, code, k);
 
